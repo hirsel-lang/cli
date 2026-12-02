@@ -203,8 +203,8 @@ fn completion_refuses_expansion() -> Result[(), ()] {
     let script = bash_completion(tidy())
     if !has(string.find(script, 0,
         "--color)\n                    COMPREPLY=($(compgen -W \"auto always never\" -- \"${cur}\"))")) {
-        differs("tidy completion", script, string.from(
-            "a --color arm completing auto always never"))
+        differs("tidy completion", script,
+            string.from("a --color arm completing auto always never"))
     }
     Ok(())
 }

@@ -118,8 +118,8 @@ pub fn sub(mut s: Spec, at: Cmd, name: String, about: String) -> Cmd {
         }
     }
     s.commands[at.at].subs += 1
-    list.push(mut s.commands, Command(parent: at.at, name: take named, about: string.from(about),
-        subs: 0))
+    list.push(mut s.commands,
+        Command(parent: at.at, name: take named, about: string.from(about), subs: 0))
     Cmd(at: list.len(s.commands) - 1)
 }
 

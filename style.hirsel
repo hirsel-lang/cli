@@ -95,8 +95,8 @@ fn decide(asked: ColorChoice, no_color: Var, clicolor: Var, force: Var, term: Va
 /// from `source` (without it, as if each were not granted), and whether the stream is a
 /// terminal (`stdout.is_terminal(out)` or `stderr.is_terminal(err)`).
 pub fn color(asked: ColorChoice, source: Option[Env], terminal: bool) -> bool {
-    decide(asked, read_var(source, "NO_COLOR"), read_var(source, "CLICOLOR"), read_var(source,
-        "CLICOLOR_FORCE"), read_var(source, "TERM"), terminal)
+    decide(asked, read_var(source, "NO_COLOR"), read_var(source, "CLICOLOR"),
+        read_var(source, "CLICOLOR_FORCE"), read_var(source, "TERM"), terminal)
 }
 
 fn code_of(c: Color) -> u64 {

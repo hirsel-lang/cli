@@ -242,8 +242,8 @@ pub fn help(s: Spec, at: Cmd, term_w: u64) -> String {
     let mut subs: List[Row] = list.new()
     for c in 1 .. list.len(s.commands) {
         if s.commands[c].parent == cmd {
-            list.push(mut subs, row(string.from(s.commands[c].name), s.commands[c].about,
-                string.new()))
+            list.push(mut subs,
+                row(string.from(s.commands[c].name), s.commands[c].about, string.new()))
         }
     }
     section(mut out, "Commands:", subs, term_w)

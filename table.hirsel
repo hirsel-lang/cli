@@ -66,15 +66,15 @@ fn prepare_row(mut layout: List[Column], fields: List[TableCell]) -> List[Displa
         if field.fixed && columns > layout[i].assigned {
             layout[i].assigned = columns
         }
-        list.push(mut cells, DisplayCell(text: take text, columns, fixed: field.fixed,
-            style: field.style))
+        list.push(mut cells,
+            DisplayCell(text: take text, columns, fixed: field.fixed, style: field.style))
     }
     cells
 }
 
 fn space_left(layout: List[Column], terminal_width: u64) -> (u64, u64) {
-    let mut spare = int.saturating_sub(terminal_width, 2 * int.saturating_sub(list.len(layout),
-        1u64))
+    let mut spare = int.saturating_sub(terminal_width,
+        2 * int.saturating_sub(list.len(layout), 1u64))
     let mut flexible = 0u64
     for column in layout {
         spare = int.saturating_sub(spare, column.assigned)

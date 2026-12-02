@@ -9,9 +9,9 @@ edges = ["hirsel.ai/markdown@1", "std@1"]
 
 [[package]]
 id = "hirsel.ai/markdown@1"
-version = "1.0.0"
-root = "sha256:52760b634e04938ec25978e5a726d4a2b60c98eddb57decc781889a631042d9f"
-source = "git:https://github.com/hirsel-lang/markdown#7fad57d9be0b9326bc8073dd9a51c8775a022529"
+version = "1.0.1"
+root = "sha256:c92ea62498069362b0c9190f629f0afdd4933e01ba0e3027fa9c3c11ba5447c7"
+source = "git:https://github.com/hirsel-lang/markdown#06492ec5d6268b6b86c7c48fb6761520d42a894b"
 edges = ["std@1"]
 
 [[package]]
