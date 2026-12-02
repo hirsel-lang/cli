@@ -4,11 +4,11 @@ Parse command-line arguments and write help, errors, tables, prompts, and
 Bash completions in Hirsel. The parser follows clap 4's rules where they
 apply. The package uses `std@1` and pins `hirsel.ai/markdown@1`.
 
-Add it with the capabilities your program passes to the library. For
-example, argument parsing with environment defaults needs `Args` and `Env`.
+Add the package with a ceiling for the capabilities its public functions
+can reach. Your program grants capabilities at launch.
 
 ```sh
-hirsel add github:hirsel-lang/cli --allow Args,Env
+hirsel add github:hirsel-lang/cli --allow Dir,Clock,Stdout,Stderr,Stdin,Env,Args
 ```
 
 Use `cli.cli` for parsing and terminal output and `cli.progress` for
