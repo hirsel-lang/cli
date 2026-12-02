@@ -11,8 +11,8 @@ can reach. Your program grants capabilities at launch.
 hirsel add github:hirsel-lang/cli --allow Dir,Clock,Stdout,Stderr,Stdin,Env,Args
 ```
 
-Use `cli.cli` for parsing and terminal output and `cli.progress` for
-progress updates.
+Use `cli.spec` and `cli.parse` for arguments and `cli.progress.start`
+for progress updates.
 
 ## Spec
 
