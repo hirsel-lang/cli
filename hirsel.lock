@@ -1,0 +1,20 @@
+# hirsel.lock: written by hirsel; do not edit.
+version = 2
+
+[[package]]
+id = "hirsel.ai/cli@1"
+version = "1.0.0"
+source = "member:."
+edges = ["hirsel.ai/markdown@1", "std@1"]
+
+[[package]]
+id = "hirsel.ai/markdown@1"
+version = "1.0.0"
+root = "sha256:52760b634e04938ec25978e5a726d4a2b60c98eddb57decc781889a631042d9f"
+source = "git:https://github.com/hirsel-lang/markdown#7fad57d9be0b9326bc8073dd9a51c8775a022529"
+edges = ["std@1"]
+
+[[package]]
+id = "std@1"
+source = "toolchain"
+edges = []

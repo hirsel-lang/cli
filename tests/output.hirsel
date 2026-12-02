@@ -314,7 +314,7 @@ fn plain_markdown() -> Result[(), ()] {
 @test
 fn display_width() -> Result[(), ()] {
     if WIDE_VERSION != char.UNICODE_VERSION {
-        fail("the wide table is for another Unicode version: run core/tools/cli_width_table.py")
+        fail("the wide table is for another Unicode version: run tools/cli_width_table.py")
     }
     let mut rows: List[(char, u64)] = list.new()
     list.push(mut rows, ('a', 1))

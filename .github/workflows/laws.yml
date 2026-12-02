@@ -1,0 +1,42 @@
+name: Package laws
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HIRSEL_VERSION: v0.4.5-pre
+
+jobs:
+  released-toolchain:
+    uses: hirsel-lang/.github/.github/workflows/released-toolchain.yml@main
+
+  laws:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the pinned Hirsel toolchain
+        env:
+          HIRSEL_INSTALL_DIR: ${{ runner.temp }}/hirsel
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSL https://hirsel.ai/install.sh -o "$RUNNER_TEMP/install-hirsel.sh"
+          sh "$RUNNER_TEMP/install-hirsel.sh" --no-modify-path
+          printf '%s\n' "$HIRSEL_INSTALL_DIR/bin" >> "$GITHUB_PATH"
+          printf 'HIRSEL_HOME=%s\n' "$HIRSEL_INSTALL_DIR" >> "$GITHUB_ENV"
+      - name: Check formatting, package and authority
+        run: |
+          hirsel fetch . --locked
+          hirsel fmt --check .
+          hirsel check . --frozen
+          hirsel audit . --frozen
+          hirsel pack . --frozen --output "$RUNNER_TEMP/cli.hpkg"
+      - name: Run the package laws
+        run: hirsel test . --locked --rerun --test-timeout 300 -j 2

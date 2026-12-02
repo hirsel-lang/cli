@@ -1,6 +1,8 @@
 pkg_v1.Package(
-    name: "cli",
+    name: "hirsel.ai/cli",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
+    description: Some("Command-line parsing, help, tables, prompts and Bash completion."),
     charge: ChargeV1,
     sources: [
         ("spec.hirsel", "cli"),
