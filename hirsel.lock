@@ -1,20 +1,24 @@
-# hirsel.lock: written by hirsel; do not edit.
-version = 2
-
-[[package]]
-id = "hirsel.ai/cli@1"
-version = "1.0.0"
-source = "member:."
-edges = ["hirsel.ai/markdown@1", "std@1"]
-
-[[package]]
-id = "hirsel.ai/markdown@1"
-version = "1.0.1"
-root = "sha256:c92ea62498069362b0c9190f629f0afdd4933e01ba0e3027fa9c3c11ba5447c7"
-source = "git:https://github.com/hirsel-lang/markdown#06492ec5d6268b6b86c7c48fb6761520d42a894b"
-edges = ["std@1"]
-
-[[package]]
-id = "std@1"
-source = "toolchain"
-edges = []
+// hirsel.lock: written by hirsel; do not edit.
+pkg_v1.Lock(
+    packages: [
+        ("hirsel.ai/cli@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: ".",
+            ),
+            edges: ["hirsel.ai/markdown@1", "std@1"],
+        )),
+        ("hirsel.ai/markdown@1", LockRow(
+            kind: Published(
+                version: "1.0.1",
+                root: "sha256:4ecea9a6d7dc458c90bf6a3d928be23d6c15a2ece53efe47fede6aa830bf254c",
+                source: Git(url: "https://github.com/hirsel-lang/markdown", rev: "7d52992e13bb5d4f52440b3c498695b28dfde8ae"),
+            ),
+            edges: ["std@1"],
+        )),
+        ("std@1", LockRow(
+            kind: Toolchain,
+            edges: [],
+        )),
+    ],
+)
