@@ -3,16 +3,16 @@ pkg_v1.Lock(
     packages: [
         ("hirsel.ai/cli@1", LockRow(
             kind: Member(
-                version: "1.0.0",
+                version: "1.0.1",
                 dir: ".",
             ),
             edges: ["hirsel.ai/markdown@1", "std@1"],
         )),
         ("hirsel.ai/markdown@1", LockRow(
             kind: Published(
-                version: "1.0.1",
-                root: "sha256:4ecea9a6d7dc458c90bf6a3d928be23d6c15a2ece53efe47fede6aa830bf254c",
-                source: Git(url: "https://github.com/hirsel-lang/markdown", rev: "7d52992e13bb5d4f52440b3c498695b28dfde8ae"),
+                version: "1.0.2",
+                root: "sha256:cf69d0b308d4261df6b84a48660fa2e31d12e9e450c076fb4b34ea3678d54a11",
+                source: Git(url: "https://github.com/hirsel-lang/markdown", rev: "fb5408f83c48e6fec9c2f3910902fad04efee5f4"),
             ),
             edges: ["std@1"],
         )),

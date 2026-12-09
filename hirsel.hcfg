@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "hirsel.ai/cli",
-    version: "1.0.0",
-    min_hirsel: "0.4.4",
+    version: "1.0.1",
+    min_hirsel: "0.5.0",
     description: Some("Command-line parsing, help, tables, prompts and Bash completion."),
     charge: ChargeV1,
     sources: [
@@ -19,11 +19,24 @@ pkg_v1.Package(
         ("plain.hirsel", "cli"),
         ("progress.hirsel", "progress"),
     ],
-    dependencies: [("markdown", Published(package: "hirsel.ai/markdown", major: 1,
-        root: "sha256:4ecea9a6d7dc458c90bf6a3d928be23d6c15a2ece53efe47fede6aa830bf254c",
-        locator: Git(url: "https://github.com/hirsel-lang/markdown",
-        rev: "7d52992e13bb5d4f52440b3c498695b28dfde8ae", reference: None, dir: None),
-        authority: [])), ("std", Toolchain(package: "std", major: 1, authority: []))],
+    dependencies: [
+        (
+            "markdown",
+            Published(
+                package: "hirsel.ai/markdown",
+                major: 1,
+                root: "sha256:cf69d0b308d4261df6b84a48660fa2e31d12e9e450c076fb4b34ea3678d54a11",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/markdown",
+                    rev: "fb5408f83c48e6fec9c2f3910902fad04efee5f4",
+                    reference: None,
+                    dir: None,
+                ),
+                authority: [],
+            ),
+        ),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    ],
     tests: Some(Tests(
         sources: [
             ("tests/parse.hirsel", "cli"),
