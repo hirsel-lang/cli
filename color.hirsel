@@ -1,0 +1,84 @@
+/// What `--color` asked for.
+pub type ColorChoice: key = Auto | Always | Never
+
+/// The environment variables the colour decision reads, as an `Env=` grant names them.
+pub const COLOR_VARIABLES: String = "NO_COLOR,CLICOLOR,CLICOLOR_FORCE,TERM"
+
+// A variable as the colour decision sees it: unset, set, or not readable under the grant.
+type Var = VarUnset | VarSet(String) | VarDenied
+
+fn read_var(source: Option[Env], variable: String) -> Var {
+    match source {
+        Some(e) => match env.get(e, variable) {
+            Ok(Some(v)) => VarSet(string.from(v)),
+            Ok(None) => VarUnset,
+            Error(Denied) => VarDenied,
+            Error(NotUtf8) => VarSet(string.from("\u{fffd}")),
+        },
+        None => VarDenied,
+    }
+}
+
+// Set to a non-empty value. An empty or denied variable counts as unset.
+fn nonempty(v: Var) -> Option[View[String]] in v {
+    match v {
+        VarSet(t) => if string.byte_len(t) > 0 {
+            Some(t)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+// The decision itself: --color, then NO_COLOR, then CLICOLOR_FORCE, then CLICOLOR=0, then
+// TERM unset or dumb (skipped when TERM is not granted), then whether the stream is a terminal.
+fn decide(
+    asked: ColorChoice,
+    no_color: Var,
+    clicolor: Var,
+    force: Var,
+    term: Var,
+    terminal: bool,
+) -> bool {
+    match asked {
+        Always => return true,
+        Never => return false,
+        Auto => {}
+    }
+    if let Some(_) = nonempty(no_color) {
+        return false
+    }
+    if let Some(f) = nonempty(force) {
+        if f != "0" {
+            return true
+        }
+    }
+    if let Some(c) = nonempty(clicolor) {
+        if c == "0" {
+            return false
+        }
+    }
+    match term {
+        VarDenied => {}
+        VarUnset => return false,
+        VarSet(t) => if t == "dumb" || string.byte_len(t) == 0 {
+            return false
+        },
+    }
+    terminal
+}
+
+/// Whether to colour a stream: `asked` from `--color`, the variables in COLOR_VARIABLES read
+/// from `source` (without it, as if each were not granted), and whether the stream is a
+/// terminal (`stdout.is_terminal(out)` or `stderr.is_terminal(err)`).
+pub fn color(asked: ColorChoice, source: Option[Env], terminal: bool) -> bool {
+    decide(
+        asked,
+        read_var(source, "NO_COLOR"),
+        read_var(source, "CLICOLOR"),
+        read_var(source, "CLICOLOR_FORCE"),
+        read_var(source, "TERM"),
+        terminal,
+    )
+}

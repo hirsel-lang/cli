@@ -3,12 +3,17 @@ pub fn write_out(out: Stdout, text: String) -> Result[(), WriteError] waits {
     stdout.write(out, text)
 }
 
-fn diagnostic(err: Stderr, prefix: String, message: String, ink: Color, color_on: bool) -> Result[
-    (), WriteError] waits {
-    let st = Style(fg: Some(ink), bold: true, dim: false, underline: false)
-    let mut line = paint(prefix, st, color_on)
+fn diagnostic(
+    err: Stderr,
+    prefix: String,
+    message: String,
+    ink: term.Color,
+    color_on: bool,
+) -> Result[(), WriteError] waits {
+    let st = term.Style(fg: Some(ink), bold: true, dim: false, underline: false)
+    let mut line = term.paint(prefix, st, color_on)
     string.push(mut line, " ")
-    string.push(mut line, sanitize(message))
+    string.push(mut line, term.sanitize(message))
     string.push(mut line, "\n")
     stderr.write(err, line)
 }
@@ -36,23 +41,29 @@ pub fn check_path(filename: String) -> Result[(), String] {
         Ok(()) => Ok(()),
         Error(Invalid(offset)) => {
             let mut message = string.from("path '")
-            string.push(mut message, sanitize(filename))
+            string.push(mut message, term.sanitize(filename))
             string.push(mut message, "' ")
             if std.string.starts_with(filename, "/") {
-                string.push(mut message,
-                    "is absolute; use a path relative to the granted directory")
+                string.push(
+                    mut message,
+                    "is absolute; use a path relative to the granted directory",
+                )
             } else {
                 let parent_component = match string.next_split(filename, offset, "/") {
                     Some((part, _)) => part == "..",
                     None => false,
                 }
                 if parent_component {
-                    string.push(mut message,
-                        "contains '..'; use a path within the granted directory")
+                    string.push(
+                        mut message,
+                        "contains '..'; use a path within the granted directory",
+                    )
                 } else {
                     string.push(mut message, "is invalid at byte \(offset)")
-                    string.push(mut message,
-                        "; expected a relative path without empty, '.' or NUL components")
+                    string.push(
+                        mut message,
+                        "; expected a relative path without empty, '.' or NUL components",
+                    )
                 }
             }
             Error(take message)

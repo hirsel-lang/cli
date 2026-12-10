@@ -143,7 +143,7 @@ fn has_positionals(s: Spec, cmd: u64) -> bool {
 }
 
 fn quoted(mut out: String, t: String) {
-    string.push(mut out, "'\(sanitize(t))'")
+    string.push(mut out, "'\(term.sanitize(t))'")
 }
 
 fn tip(mut out: String) {
@@ -247,11 +247,14 @@ fn report_problem(mut out: String, s: Spec, cmd: u64, p: Problem) {
             quoted(mut out, t)
             if list.len(near) > 0 {
                 tip(mut out)
-                string.push(mut out, if list.len(near) == 1 {
-                    "a similar subcommand exists: "
-                } else {
-                    "some similar subcommands exist: "
-                })
+                string.push(
+                    mut out,
+                    if list.len(near) == 1 {
+                        "a similar subcommand exists: "
+                    } else {
+                        "some similar subcommands exist: "
+                    },
+                )
                 for i in 0 .. list.len(near) {
                     if i > 0 {
                         string.push(mut out, ", ")
@@ -262,11 +265,14 @@ fn report_problem(mut out: String, s: Spec, cmd: u64, p: Problem) {
         }
         More(k) => {
             string.push_u64(mut out, k)
-            string.push(mut out, if k == 1 {
-                " more error was left out"
-            } else {
-                " more errors were left out"
-            })
+            string.push(
+                mut out,
+                if k == 1 {
+                    " more error was left out"
+                } else {
+                    " more errors were left out"
+                },
+            )
         }
     }
 }

@@ -5,9 +5,9 @@
 fn differs(what: String, got: String, want: String) {
     let mut m = string.from(what)
     string.push(mut m, ": got\n")
-    string.push(mut m, sanitize(got))
+    string.push(mut m, term.sanitize(got))
     string.push(mut m, "\nwant\n")
-    string.push(mut m, sanitize(want))
+    string.push(mut m, term.sanitize(want))
     fail(take m)
 }
 
@@ -95,33 +95,69 @@ fn tidy_like() -> Spec {
 fn error_reports() -> Result[(), ()] {
     let s = tidy_like()
     let tail = "\n\nUsage: app [OPTIONS] [FILE]\n\nFor more information, try '--help'.\n"
-    expect("--colr", report_of(s, some_words("--colr", ""), 4),
-        "error: unexpected argument '--colr' found\n\n  tip: a similar argument exists: '--color'\(tail)")
-    expect("--zzz", report_of(s, some_words("--zzz", ""), 4),
-        "error: unexpected argument '--zzz' found\n\n  tip: to pass '--zzz' as a value, use '-- --zzz'\(tail)")
-    expect("--color allways", report_of(s, some_words("--color", "allways"), 4),
-        "error: invalid value 'allways' for '--color <WHEN>'\n  [possible values: auto, always, never]\n\n  tip: a similar value exists: 'always'\(tail)")
-    expect("an escape sequence", report_of(s, some_words("x", "\u{1b}]0;owned\u{7}"), 4),
-        "error: unexpected argument '^[]0;owned^G' found\(tail)")
+    expect(
+        "--colr",
+        report_of(
+            s,
+            some_words("--colr", ""),
+            4,
+        ), "error: unexpected argument '--colr' found\n\n  tip: a similar argument exists: '--color'\(tail)",
+    )
+    expect(
+        "--zzz",
+        report_of(
+            s,
+            some_words("--zzz", ""),
+            4,
+        ), "error: unexpected argument '--zzz' found\n\n  tip: to pass '--zzz' as a value, use '-- --zzz'\(tail)",
+    )
+    expect(
+        "--color allways",
+        report_of(
+            s,
+            some_words("--color", "allways"),
+            4,
+        ), "error: invalid value 'allways' for '--color <WHEN>'\n  [possible values: auto, always, never]\n\n  tip: a similar value exists: 'always'\(tail)",
+    )
+    expect(
+        "an escape sequence",
+        report_of(
+            s,
+            some_words("x", "\u{1b}]0;owned\u{7}"),
+            4,
+        ), "error: unexpected argument '^[]0;owned^G' found\(tail)",
+    )
     let mut more = some_words("a", "b")
     list.push(mut more, string.from("c"))
-    expect("more errors", report_of(s, more, 1),
-        "error: unexpected argument 'b' found\nerror: 1 more error was left out\(tail)")
+    expect(
+        "more errors",
+        report_of(
+            s,
+            more,
+            1,
+        ), "error: unexpected argument 'b' found\nerror: 1 more error was left out\(tail)",
+    )
     let mut g = spec("git", "")
     let top = root(g)
     let _ = sub(mut g, top, "add", "")
     let _ = sub(mut g, top, "clone", "")
     let _ = sub(mut g, top, "commit", "")
     let _ = sub(mut g, top, "config", "")
-    expect("co", report_of(g, some_words("co", ""), 4),
-        "error: unrecognized subcommand 'co'\n\n  tip: some similar subcommands exist: 'commit', 'config', 'clone'\n\nUsage: git [COMMAND]\n\nFor more information, try '--help'.\n")
+    expect(
+        "co",
+        report_of(g, some_words("co", ""), 4),
+        "error: unrecognized subcommand 'co'\n\n  tip: some similar subcommands exist: 'commit', 'config', 'clone'\n\nUsage: git [COMMAND]\n\nFor more information, try '--help'.\n",
+    )
     let mut r = spec("app2", "")
     let rt = root(r)
     let _ = value(mut r, rt, "msg", None, "MSG", "")
     require(mut r)
     let _ = arg(mut r, rt, "NAME", "", true)
-    expect("missing", report_of(r, list.new(), 4),
-        "error: the following required arguments were not provided:\n  --msg <MSG>\n  <NAME>\n\nUsage: app2 --msg <MSG> <NAME>\n\nFor more information, try '--help'.\n")
+    expect(
+        "missing",
+        report_of(r, list.new(), 4),
+        "error: the following required arguments were not provided:\n  --msg <MSG>\n  <NAME>\n\nUsage: app2 --msg <MSG> <NAME>\n\nFor more information, try '--help'.\n",
+    )
     Ok(())
 }
 
@@ -165,8 +201,11 @@ fn help_pages() -> Result[(), ()] {
     let Some(check) = sub_of(s, "check") else {
         fail("no check")
     }
-    expect("check", help(s, check, 80),
-        "Check without writing\n\nUsage: tidy check [OPTIONS]\n\nOptions:\n  -v, --verbose...  More output\n  -h, --help        Print help\n")
+    expect(
+        "check",
+        help(s, check, 80),
+        "Check without writing\n\nUsage: tidy check [OPTIONS]\n\nOptions:\n  -v, --verbose...  More output\n  -h, --help        Print help\n",
+    )
     Ok(())
 }
 
@@ -194,17 +233,25 @@ fn unsafe_choice() -> u64 {
 /// `compgen -W "\$(echo owned) a" -- ""` under bash 5, which prints `owned`.
 @test
 fn completion_refuses_expansion() -> Result[(), ()] {
-    match isolate(fn() -> u64 {
-        unsafe_choice()
-    }) {
+    match isolate(
+        fn() -> u64 {
+            unsafe_choice()
+        },
+    ) {
         Ok(Ok(_)) => fail("a choice with $( was written into a completion script"),
         _ => {}
     }
     let script = bash_completion(tidy())
-    if !has(string.find(script, 0,
-        "--color)\n                    COMPREPLY=($(compgen -W \"auto always never\" -- \"${cur}\"))")) {
-        differs("tidy completion", script,
-            string.from("a --color arm completing auto always never"))
+    if !has(string.find(
+        script,
+        0,
+        "--color)\n                    COMPREPLY=($(compgen -W \"auto always never\" -- \"${cur}\"))",
+    )) {
+        differs(
+            "tidy completion",
+            script,
+            string.from("a --color arm completing auto always never"),
+        )
     }
     Ok(())
 }
@@ -254,39 +301,6 @@ fn colour_decision() -> Result[(), ()] {
     if !color(Auto, None, true) {
         fail("no environment counts as TERM not granted")
     }
-    let red = Style(fg: Some(Red), bold: true, dim: false, underline: false)
-    if paint("x", red, true) != "\u{1b}[1;31mx\u{1b}[0m" || paint("x", red, false) != "x" {
-        fail("bold red")
-    }
-    let blue = Style(fg: Some(BrightBlue), bold: false, dim: false, underline: true)
-    if paint("y", blue, true) != "\u{1b}[4;94my\u{1b}[0m" {
-        fail("underlined bright blue")
-    }
-    Ok(())
-}
-
-/// bug: a control a terminal acts on (CR, ESC, a C1 CSI, DEL, a bidirectional override)
-/// passes through, or tab, newline or ordinary text is changed.
-/// oracle: caret notation (`^` and the code plus 0x40; DEL is `^?`), the C1 map onto it
-/// (U+009B CSI is `^[`, U+0085 is `^E`) and the bidi controls of UAX #9 §2 shown as `<U+XXXX>`.
-@test
-fn sanitize_controls() -> Result[(), ()] {
-    let mut rows: List[(String, String)] = list.new()
-    list.push(mut rows, ("a\rb", "a^Mb"))
-    list.push(mut rows, ("\u{1b}[31m", "^[[31m"))
-    list.push(mut rows, ("\u{9b}31m", "^[31m"))
-    list.push(mut rows, ("\u{85}", "^E"))
-    list.push(mut rows, ("\u{0}\u{7f}", "^@^?"))
-    list.push(mut rows, ("x\u{202e}y", "x<U+202E>y"))
-    list.push(mut rows, ("\u{2066}\u{2069}", "<U+2066><U+2069>"))
-    list.push(mut rows, ("\u{2029}", "\u{2029}"))
-    list.push(mut rows, ("t\tn\né", "t\tn\né"))
-    for r in rows {
-        let got = sanitize(r.0)
-        if got != r.1 {
-            differs("sanitize", got, string.from(r.1))
-        }
-    }
     Ok(())
 }
 
@@ -303,48 +317,5 @@ fn plain_markdown() -> Result[(), ()] {
         Error(_) => string.from("(refused)"),
     }
     expect("plain", got, "Run fast with --now. See the guide.\n\nNext")
-    Ok(())
-}
-
-/// bug: the wide table is stale for std's Unicode version, a range edge is off by one, or a
-/// control, mark or escape sequence is counted as a column.
-/// oracle: EastAsianWidth-18.0.0.txt read by hand: 1100..115F W, 3000 F, 303E W, 303F N,
-/// 3040 unlisted (N by @missing), 3041 W, FF01 F, 1F003 N, 1F004 W, 1F005 N, 2FA20..2FFFD W,
-/// 3FC40..3FFFD W; U+0301 is Mn and U+200B is Cf (UnicodeData.txt).
-@test
-fn display_width() -> Result[(), ()] {
-    if WIDE_VERSION != char.UNICODE_VERSION {
-        fail("the wide table is for another Unicode version: run tools/cli_width_table.py")
-    }
-    let mut rows: List[(char, u64)] = list.new()
-    list.push(mut rows, ('a', 1))
-    list.push(mut rows, ('\u{1100}', 2))
-    list.push(mut rows, ('\u{115f}', 2))
-    list.push(mut rows, ('\u{3000}', 2))
-    list.push(mut rows, ('\u{303e}', 2))
-    list.push(mut rows, ('\u{303f}', 1))
-    list.push(mut rows, ('\u{3040}', 1))
-    list.push(mut rows, ('\u{3041}', 2))
-    list.push(mut rows, ('\u{ff01}', 2))
-    list.push(mut rows, ('\u{1f003}', 1))
-    list.push(mut rows, ('\u{1f004}', 2))
-    list.push(mut rows, ('\u{1f005}', 1))
-    list.push(mut rows, ('\u{2fffd}', 2))
-    list.push(mut rows, ('\u{2fffe}', 1))
-    list.push(mut rows, ('\u{3fffd}', 2))
-    list.push(mut rows, ('\u{3fffe}', 1))
-    list.push(mut rows, ('\u{301}', 0))
-    list.push(mut rows, ('\u{200b}', 0))
-    list.push(mut rows, ('\u{7}', 0))
-    for r in rows {
-        if char_width(r.0) != r.1 {
-            let mut m = string.from("width of U+")
-            string.push_uint(mut m, int.widen(char.to_u32(r.0)), 16, 4, '0')
-            fail(take m)
-        }
-    }
-    if width("\u{1b}[31m日本\u{1b}[0m e\u{301}") != 6 {
-        fail("an escaped wide text")
-    }
     Ok(())
 }

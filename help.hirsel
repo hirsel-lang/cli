@@ -90,7 +90,7 @@ fn notes_of(s: Spec, slot: u64) -> String {
 }
 
 fn row(take left: String, about: String, take notes: String) -> Row {
-    let left_width = width(left)
+    let left_width = term.width(left)
     Row(left, left_width, about: string.from(about), notes)
 }
 
@@ -146,7 +146,7 @@ fn wrap_into(mut out: String, text: String, hard: u64, indent: u64) {
         while k < n && b[k] == b' ' {
             k += 1
         }
-        let w = width(string.slice(text, i, j))
+        let w = term.width(string.slice(text, i, j))
         if first_word && w > 0 {
             first_word = false
         } else if hard < line_w + w {
@@ -195,7 +195,7 @@ fn section(mut out: String, heading: String, rows: List[Row], term_w: u64) {
     let taken = longest + 4
     let mut next_line = false
     for r in rows {
-        let h_w = width(r.about) + width(r.notes)
+        let h_w = term.width(r.about) + term.width(r.notes)
         if term_w >= taken && 5 * taken > 2 * term_w && h_w > term_w - taken {
             next_line = true
         }
@@ -242,8 +242,10 @@ pub fn help(s: Spec, at: Cmd, term_w: u64) -> String {
     let mut subs: List[Row] = list.new()
     for c in 1 .. list.len(s.commands) {
         if s.commands[c].parent == cmd {
-            list.push(mut subs,
-                row(string.from(s.commands[c].name), s.commands[c].about, string.new()))
+            list.push(
+                mut subs,
+                row(string.from(s.commands[c].name), s.commands[c].about, string.new()),
+            )
         }
     }
     section(mut out, "Commands:", subs, term_w)

@@ -2,7 +2,7 @@
 pub type TableCell {
     text: String,
     fixed: bool,
-    style: Option[Style]
+    style: Option[term.Style]
 }
 
 /// An unstyled field that can be truncated on a terminal.
@@ -14,7 +14,7 @@ type DisplayCell {
     text: String,
     columns: u64,
     fixed: bool,
-    style: Option[Style]
+    style: Option[term.Style]
 }
 
 type Column {
@@ -23,7 +23,7 @@ type Column {
 }
 
 fn append_field(mut dest: String, text: String, pipe: bool) {
-    let safe = sanitize(text)
+    let safe = term.sanitize(text)
     let mut at = 0u64
     while let Some((c, next)) = string.next_scalar(safe, at) {
         match c {
@@ -56,7 +56,7 @@ fn prepare_row(mut layout: List[Column], fields: List[TableCell]) -> List[Displa
         let field = fields[i]
         let mut text = string.with_capacity(string.byte_len(field.text))
         append_field(mut text, field.text, false)
-        let columns = width(text)
+        let columns = term.width(text)
         if i == list.len(layout) {
             list.push(mut layout, Column(natural: 0, assigned: 0))
         }
@@ -66,15 +66,19 @@ fn prepare_row(mut layout: List[Column], fields: List[TableCell]) -> List[Displa
         if field.fixed && columns > layout[i].assigned {
             layout[i].assigned = columns
         }
-        list.push(mut cells,
-            DisplayCell(text: take text, columns, fixed: field.fixed, style: field.style))
+        list.push(
+            mut cells,
+            DisplayCell(text: take text, columns, fixed: field.fixed, style: field.style),
+        )
     }
     cells
 }
 
 fn space_left(layout: List[Column], terminal_width: u64) -> (u64, u64) {
-    let mut spare = int.saturating_sub(terminal_width,
-        2 * int.saturating_sub(list.len(layout), 1u64))
+    let mut spare = int.saturating_sub(
+        terminal_width,
+        2 * int.saturating_sub(list.len(layout), 1u64),
+    )
     let mut flexible = 0u64
     for column in layout {
         spare = int.saturating_sub(spare, column.assigned)
@@ -141,7 +145,7 @@ fn fit_cell(cell: DisplayCell, columns: u64, padded: bool) -> String {
         end = 0
         used = 0
         while let Some((c, next)) = string.next_scalar(cell.text, end) {
-            let advance = char_width(c)
+            let advance = term.char_width(c)
             if advance > budget - used {
                 break
             }
@@ -165,8 +169,12 @@ fn fit_cell(cell: DisplayCell, columns: u64, padded: bool) -> String {
     val
 }
 
-fn tty_table_text(head: List[TableCell], rows: List[List[TableCell]], terminal_width: u64,
-    color_on: bool) -> String {
+fn tty_table_text(
+    head: List[TableCell],
+    rows: List[List[TableCell]],
+    terminal_width: u64,
+    color_on: bool,
+) -> String {
     let mut layout: List[Column] = list.new()
     let mut display: List[List[DisplayCell]] = list.new()
     if list.len(head) > 0 {
@@ -185,7 +193,7 @@ fn tty_table_text(head: List[TableCell], rows: List[List[TableCell]], terminal_w
             let cell = fields[i]
             let val = fit_cell(cell, layout[i].assigned, i + 1 < list.len(fields))
             match cell.style {
-                Some(st) => string.push(mut dest, paint(val, st, color_on)),
+                Some(st) => string.push(mut dest, term.paint(val, st, color_on)),
                 None => string.push(mut dest, val),
             }
         }
@@ -197,8 +205,13 @@ fn tty_table_text(head: List[TableCell], rows: List[List[TableCell]], terminal_w
 /// Buffer the table and write it in one call. A nonempty header is used on terminals and
 /// on pipes with pipe_header. Terminals use two-space columns and stdout's width (80 when
 /// unavailable). Pipes get unstyled escaped TSV. Both forms sanitize the fields.
-pub fn table(out: Stdout, head: List[TableCell], rows: List[List[TableCell]], pipe_header: bool,
-    color_on: bool) -> Result[(), WriteError] waits {
+pub fn table(
+    out: Stdout,
+    head: List[TableCell],
+    rows: List[List[TableCell]],
+    pipe_header: bool,
+    color_on: bool,
+) -> Result[(), WriteError] waits {
     if stdout.is_terminal(out) {
         let columns: u64 = match stdout.size(out) {
             Some(size) => int.widen(size.cols),
