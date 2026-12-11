@@ -264,7 +264,7 @@ fn report_problem(mut out: String, s: Spec, cmd: u64, p: Problem) {
             }
         }
         More(k) => {
-            string.push_u64(mut out, k)
+            string.push(mut out, "\(k)")
             string.push(
                 mut out,
                 if k == 1 {

@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "hirsel.ai/cli",
-    version: "1.1.1",
-    min_hirsel: "0.5.0",
+    version: "1.1.2",
+    min_hirsel: "0.5.1",
     description: Some("Command-line parsing, help, tables, prompts and Bash completion."),
     topics: Some(["cli", "terminal", "args", "tui", "completion"]),
     charge: ChargeV1,
@@ -40,10 +40,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/term",
                 major: 1,
-                root: "sha256:28152e681fc44ca2b9e3adfed2f9fcd49259d9d361d85ca07800421d65f5bb9a",
+                root: "sha256:696f9bd72d61e8dc7f9515834cdb66455621a5e91bcae3cc099d8bd508336e4c",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/term",
-                    rev: "d9561e63af88a1e8c7404bda9544b9bfe0d13c50",
+                    rev: "05fb31f4420bac0d3ce092422a1f4a2fb1f3fece",
                     reference: None,
                     dir: None,
                 ),

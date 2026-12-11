@@ -96,9 +96,7 @@ fn problem_text(mut out: String, p: Problem) {
             string.push(mut out, ")")
         }
         More(k) => {
-            string.push(mut out, "More(")
-            string.push_u64(mut out, k)
-            string.push(mut out, ")")
+            string.push(mut out, "More(\(k))")
         }
     }
 }
@@ -182,7 +180,7 @@ fn token_table() -> Result[(), ()] {
         let got = match scan(s, split_words(line.0), reads, 8) {
             Run(m) => {
                 let mut t = string.from("v=")
-                string.push_u64(mut t, int.widen(count_of(m, verbose)))
+                string.push(mut t, "\(count_of(m, verbose))")
                 string.push(
                     mut t,
                     match switch_of(m, quiet) {
@@ -203,7 +201,7 @@ fn token_table() -> Result[(), ()] {
                 )
                 string.push(mut t, " level=")
                 match int_of(m, level) {
-                    Some(v) => string.push_i64(mut t, v),
+                    Some(v) => string.push(mut t, "\(v)"),
                     None => string.push(mut t, "-"),
                 }
                 string.push(mut t, " files=")
