@@ -1,3 +1,5 @@
+//! Terminal progress bars and spinners with plain-text fallback on stderr.
+
 /// A progress line owned by the caller. Pass it back to update or stop on the same stderr.
 pub opaque type Progress = Plain | Animated(Frame)
 

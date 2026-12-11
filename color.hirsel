@@ -1,3 +1,5 @@
+//! Command-line argument parsing, help generation, tables, prompts, diagnostics, and Bash completion.
+
 /// What `--color` asked for.
 pub type ColorChoice: key = Auto | Always | Never
 

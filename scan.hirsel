@@ -101,9 +101,21 @@ fn scan(s: Spec, words: List[String], reads: List[EnvRead], max_errors: u64) -> 
     list.fill(mut ints, n, 0)
     let mut path: List[u64] = list.new()
     list.push(mut path, 0)
-    let mut sc = Scan(cmd: 0, pos: 0, given: take given, states: take states, texts: take texts,
-        ints: take ints, path: take path, problems: list.new(), max_errors, more: 0, help: false,
-        version: false, stopped: false)
+    let mut sc = Scan(
+        cmd: 0,
+        pos: 0,
+        given: take given,
+        states: take states,
+        texts: take texts,
+        ints: take ints,
+        path: take path,
+        problems: list.new(),
+        max_errors,
+        more: 0,
+        help: false,
+        version: false,
+        stopped: false,
+    )
     let mut i: u64 = 0
     let mut flags = true
     while i < list.len(words) && !sc.stopped {
@@ -140,10 +152,29 @@ fn scan(s: Spec, words: List[String], reads: List[EnvRead], max_errors: u64) -> 
     for slot in s.slots {
         list.push(mut kinds, slot.kind)
     }
-    let Scan(cmd: _, pos: _, given: _, states: got_states, texts: got_texts, ints: got_ints,
-        path: got_path, problems: _, max_errors: _, more: _, help: _, version: _, stopped: _) = sc
-    Run(Matches(kinds: take kinds, states: take got_states, texts: take got_texts,
-        ints: take got_ints, path: take got_path, commands: list.len(s.commands)))
+    let Scan(
+        cmd: _,
+        pos: _,
+        given: _,
+        states: got_states,
+        texts: got_texts,
+        ints: got_ints,
+        path: got_path,
+        problems: _,
+        max_errors: _,
+        more: _,
+        help: _,
+        version: _,
+        stopped: _,
+    ) = sc
+    Run(Matches(
+        kinds: take kinds,
+        states: take got_states,
+        texts: take got_texts,
+        ints: take got_ints,
+        path: take got_path,
+        commands: list.len(s.commands),
+    ))
 }
 
 fn note(mut sc: Scan, take p: Problem) {
@@ -220,8 +251,9 @@ fn names_flag(s: Spec, cmd: u64, w: String) -> bool {
         return has(find_long(s, cmd, name))
     }
     match string.next_scalar(w, 1) {
-        Some((c, _)) => c == 'h' || (c == 'V' && cmd == 0 && has(s.version)) || has(
-            find_short(s, cmd, c)),
+        Some(
+            (c, _),
+        ) => c == 'h' || (c == 'V' && cmd == 0 && has(s.version)) || has(find_short(s, cmd, c)),
         None => false,
     }
 }
@@ -276,8 +308,13 @@ fn read_long(mut sc: Scan, s: Spec, words: List[String], i: u64, t: String) -> u
     let kind = s.slots[slot].kind
     if kind == SWITCH || kind == COUNT {
         if let Some(k) = eq {
-            note(mut sc, SwitchValue("--\(name)",
-                string.from(string.slice(body, k + 1, string.byte_len(body)))))
+            note(
+                mut sc,
+                SwitchValue(
+                    "--\(name)",
+                    string.from(string.slice(body, k + 1, string.byte_len(body))),
+                ),
+            )
         } else if kind == SWITCH {
             set_switch(mut sc, s, slot, !negated)
         } else {
@@ -318,8 +355,13 @@ fn read_shorts(mut sc: Scan, s: Spec, words: List[String], i: u64, t: String) ->
         let tail = string.slice(t, at, string.byte_len(t))
         if kind == SWITCH || kind == COUNT {
             if string.starts_with(tail, "=") {
-                note(mut sc, SwitchValue(take flag_text,
-                    string.from(string.slice(tail, 1, string.byte_len(tail)))))
+                note(
+                    mut sc,
+                    SwitchValue(
+                        take flag_text,
+                        string.from(string.slice(tail, 1, string.byte_len(tail))),
+                    ),
+                )
                 return i
             }
             if kind == SWITCH {
@@ -405,8 +447,12 @@ fn store(mut sc: Scan, s: Spec, slot: u64, text: String, as_given: String) {
                 sc.ints[slot] = v
                 sc.states[slot] = 1
             }
-            Error(_) => note(mut sc,
-                Invalid(shown(s, slot), string.from(as_given), string.from("expected an integer"))),
+            Error(
+                _,
+            ) => note(
+                mut sc,
+                Invalid(shown(s, slot), string.from(as_given), string.from("expected an integer")),
+            ),
         }
         return
     }
@@ -494,9 +540,16 @@ fn settle(mut sc: Scan, s: Spec, reads: List[EnvRead]) {
                                             2
                                         }
                                     }
-                                    None => note(mut sc, Invalid(shown(s, slot), take from_env,
-                                        string.from(
-                                        "expected one of y, yes, t, true, on, 1, n, no, f, false, off, 0"))),
+                                    None => note(
+                                        mut sc,
+                                        Invalid(
+                                            shown(s, slot),
+                                            take from_env,
+                                            string.from(
+                                                "expected one of y, yes, t, true, on, 1, n, no, f, false, off, 0",
+                                            ),
+                                        ),
+                                    ),
                                 }
                             } else {
                                 store(mut sc, s, slot, v, from_env)
@@ -505,8 +558,13 @@ fn settle(mut sc: Scan, s: Spec, reads: List[EnvRead]) {
                     }
                     Unreadable => {
                         sc.given[slot] = 2
-                        note(mut sc, Invalid(shown(s, slot), "$\(variable)",
-                            string.from("the variable is not valid UTF-8")))
+                        note(
+                            mut sc,
+                            Invalid(
+                                shown(s, slot), "$\(variable)",
+                                string.from("the variable is not valid UTF-8"),
+                            ),
+                        )
                     }
                     Unset => {}
                 }

@@ -3,7 +3,7 @@ pkg_v1.Lock(
     packages: [
         ("hirsel.ai/cli@1", LockRow(
             kind: Member(
-                version: "1.1.0",
+                version: "1.1.1",
                 dir: ".",
             ),
             edges: ["hirsel.ai/markdown@1", "hirsel.ai/term@1", "std@1"],

@@ -183,18 +183,24 @@ fn token_table() -> Result[(), ()] {
             Run(m) => {
                 let mut t = string.from("v=")
                 string.push_u64(mut t, int.widen(count_of(m, verbose)))
-                string.push(mut t, match switch_of(m, quiet) {
-                    Some(true) => " q=on",
-                    Some(false) => " q=off",
-                    None => " q=-",
-                })
+                string.push(
+                    mut t,
+                    match switch_of(m, quiet) {
+                        Some(true) => " q=on",
+                        Some(false) => " q=off",
+                        None => " q=-",
+                    },
+                )
                 string.push(mut t, " o=")
                 push_option(mut t, value_of(m, out))
-                string.push(mut t, match switch_of(m, colour) {
-                    Some(true) => " colour=on",
-                    Some(false) => " colour=off",
-                    None => " colour=-",
-                })
+                string.push(
+                    mut t,
+                    match switch_of(m, colour) {
+                        Some(true) => " colour=on",
+                        Some(false) => " colour=off",
+                        None => " colour=-",
+                    },
+                )
                 string.push(mut t, " level=")
                 match int_of(m, level) {
                     Some(v) => string.push_i64(mut t, v),
@@ -263,11 +269,14 @@ fn commands_and_limits() -> Result[(), ()] {
                     }
                     None => string.push(mut t, "none"),
                 }
-                string.push(mut t, if is_on(m, verbose) {
-                    " v=on"
-                } else {
-                    " v=-"
-                })
+                string.push(
+                    mut t,
+                    if is_on(m, verbose) {
+                        " v=on"
+                    } else {
+                        " v=-"
+                    },
+                )
                 if command_of(m, top) == Some(add) {
                     string.push(mut t, " paths=")
                     string.join(mut t, rest_of(m, paths), ",")
@@ -281,13 +290,15 @@ fn commands_and_limits() -> Result[(), ()] {
                 t
             }
             Failed(f) => failure_text(f),
-            Help(c) => string.from(if c == add {
-                "help add"
-            } else if c == top {
-                "help top"
-            } else {
-                "help ?"
-            }),
+            Help(c) => string.from(
+                if c == add {
+                    "help add"
+                } else if c == top {
+                    "help top"
+                } else {
+                    "help ?"
+                },
+            ),
             Version => string.from("version"),
         }
         if got != line.1 {
@@ -308,15 +319,19 @@ fn digit_spec(c: char) -> u64 {
 /// oracle: the ruling (R6): a digit short name is refused when the spec is built; a letter is not.
 @test
 fn digit_short_refused() -> Result[(), ()] {
-    match isolate(fn() -> u64 {
-        digit_spec('5')
-    }) {
+    match isolate(
+        fn() -> u64 {
+            digit_spec('5')
+        },
+    ) {
         Ok(Ok(_)) => fail("a digit short name was accepted"),
         _ => {}
     }
-    match isolate(fn() -> u64 {
-        digit_spec('f')
-    }) {
+    match isolate(
+        fn() -> u64 {
+            digit_spec('f')
+        },
+    ) {
         Ok(Ok(0)) => {}
         _ => fail("a letter short name was refused"),
     }
@@ -346,9 +361,11 @@ fn cross_kind() -> u64 {
 /// oracle: the ruling (R6): a wrong-kind handle is a run failure.
 @test
 fn cross_kind_handle_fails() -> Result[(), ()] {
-    match isolate(fn() -> u64 {
-        cross_kind()
-    }) {
+    match isolate(
+        fn() -> u64 {
+            cross_kind()
+        },
+    ) {
         Ok(Ok(_)) => fail("a value handle read a switch slot"),
         _ => {}
     }
