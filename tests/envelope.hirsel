@@ -1,0 +1,54 @@
+// Laws for cli.envelope (README.md, "JSON output"). Expected documents are written by hand
+// from RFC 8259's string escapes, not produced by the code under test.
+
+fn same(got: String, want: String) -> Result[(), ()] {
+    if got != want {
+        let mut m = string.from("got `")
+        string.push(mut m, "\(got)`, want `\(want)`")
+        fail(take m)
+    }
+    Ok(())
+}
+
+/// bug: a result re-encoded or reordered instead of copied, or a truncated or trailing-garbage
+/// result accepted into the envelope.
+/// oracle: RFC 8259's value grammar; the envelope members written out by hand.
+@test
+fn ok_copies_one_complete_value() -> Result[(), ()] {
+    let Ok(nested) = ok("{\"b\":[1,2.50,null],\"a\":\"x\"}") else {
+        fail("a complete object refused")
+    }
+    same(nested, "{\"ok\":true,\"result\":{\"b\":[1,2.50,null],\"a\":\"x\"}}")?
+    let Ok(scalar) = ok("null") else {
+        fail("null refused")
+    }
+    same(scalar, "{\"ok\":true,\"result\":null}")?
+    let Error(_) = ok("{\"a\":") else {
+        fail("a truncated object accepted")
+    }
+    let Error(_) = ok("1 2") else {
+        fail("two values accepted")
+    }
+    let Error(_) = ok("") else {
+        fail("an empty result accepted")
+    }
+    Ok(())
+}
+
+/// bug: a quote, backslash or control character in a message left unescaped, breaking the
+/// document, or a missing hint omitted instead of null.
+/// oracle: RFC 8259 §7: `"` and `\` escaped, U+0000..U+001F escaped; written out by hand.
+@test
+fn failed_escapes_every_text() -> Result[(), ()] {
+    let quoted = failed(Failure(
+        code: "bad_path",
+        message: "no file \"a\\b\"\nhere\u{1}",
+        hint: Some("run `app init`"),
+    ))
+    same(
+        quoted,
+        "{\"ok\":false,\"error\":{\"code\":\"bad_path\",\"message\":\"no file \\\"a\\\\b\\\"\\nhere\\u0001\",\"hint\":\"run `app init`\"}}",
+    )?
+    let bare = failed(Failure(code: "denied", message: "", hint: None))
+    same(bare, "{\"ok\":false,\"error\":{\"code\":\"denied\",\"message\":\"\",\"hint\":null}}")
+}

@@ -1,0 +1,40 @@
+//! One JSON object per command run for machine readers: `{"ok":true,"result":...}` or
+//! `{"ok":false,"error":{"code":...,"message":...,"hint":...}}`.
+
+/// Why a command failed, for a machine reader. code is a stable identifier such as
+/// `not_found`. message and hint are for people. A hint is a next step to try.
+pub type Failure {
+    code: String,
+    message: String,
+    hint: Option[String]
+}
+
+/// Returns `{"ok":true,"result":RESULT}`, with result copied verbatim. A result that is not
+/// one complete JSON value returns the parse error.
+pub fn ok(result: String) -> Result[String, std.json.Error] {
+    let mut b = std.json.builder()
+    std.json.begin_object(mut b)
+    std.json.builder_key(mut b, "ok")
+    std.json.builder_raw(mut b, "true")?
+    std.json.builder_key(mut b, "result")
+    std.json.builder_raw(mut b, result)?
+    std.json.end_object(mut b)
+    Ok(std.json.finish_builder(take b))
+}
+
+/// Returns `{"ok":false,"error":{"code":CODE,"message":MESSAGE,"hint":HINT}}`, with each
+/// text escaped as a JSON string and `"hint":null` when there is none. Every key is
+/// always present, so a reader never tests for a missing member.
+pub fn failed(f: Failure) -> String {
+    let mut out = string.from("{\"ok\":false,\"error\":{\"code\":")
+    string.push(mut out, std.json.quote(f.code))
+    string.push(mut out, ",\"message\":")
+    string.push(mut out, std.json.quote(f.message))
+    string.push(mut out, ",\"hint\":")
+    match f.hint {
+        Some(h) => string.push(mut out, std.json.quote(h)),
+        None => string.push(mut out, "null"),
+    }
+    string.push(mut out, "}}")
+    take out
+}

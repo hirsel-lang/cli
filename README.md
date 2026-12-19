@@ -11,8 +11,9 @@ can reach. Your program grants capabilities at launch.
 hirsel add github:hirsel-lang/cli --allow Dir,Clock,Stdout,Stderr,Stdin,Env,Args
 ```
 
-Use `cli.spec` and `cli.parse` for arguments and `cli.progress.start`
-for progress updates.
+Use `cli.spec` and `cli.parse` for arguments, `cli.config` for flat startup settings
+from flags and environment variables, `cli.envelope` for JSON results and
+`cli.progress.start` for progress updates.
 
 ## Spec
 
@@ -184,6 +185,108 @@ typed-ahead input when echo goes off, so a line buffered in a reader is not the 
 `cli.confirm(mut reader, err, question, assume_yes, no_input)` accepts `y` or
 `yes` after ASCII trimming and case folding. `--yes` accepts immediately.
 Otherwise, EOF, a different answer or unavailable input declines.
+
+## Config
+
+`cli.config` reads flat startup settings from long flags and an optional `Env` grant in one
+pass, with no spec to declare. Each getter names a key, and the key fixes its flag and its
+variable. Use `cli.spec` and `cli.parse` instead when the program has subcommands, short
+flags or help text. Call `finish` before using the values. A failed read records the key and
+its problem, so the remaining getters run in the same pass.
+
+```hirsel
+fn load(e: Env, a: Args) -> Result[(u16, bool, List[String]), String] {
+    let mut r = cli.config.new(Some(e), a, 4)
+    let port = cli.config.port_or(mut r, "APP_PORT", 8080)
+    let verbose = cli.config.bool_or(mut r, "APP_VERBOSE", false)
+    let inputs = cli.config.positionals(mut r, 1, 16)
+    match cli.config.finish(take r) {
+        Ok(()) => Ok((port, verbose, take inputs)),
+        Error(errors) => {
+            let mut text = string.new()
+            cli.config.push_errors(mut text, errors)
+            Error(take text)
+        },
+    }
+}
+```
+
+Run as `app --app-port 9000 --app-verbose in.csv` with `--grant 'Env=APP_PORT,APP_VERBOSE'`.
+
+Pass the number of getter calls to `new` to keep details for every read that fails. With a
+smaller bound, the reader keeps the first errors and `finish` puts one `More(n)` after them
+for the rest. `finish` returns `Ok(())` exactly when no read failed, including when the bound
+is zero.
+
+| Getter | Accepted value | Placeholder on error |
+|---|---|---|
+| `string` | UTF-8, including an empty value | Empty string |
+| `u64` | Unsigned 64-bit decimal integer | `0` |
+| `i64` | Signed 64-bit decimal integer, with an optional leading minus | `0` |
+| `bool` | Exactly `true` or `false` | `false` |
+| `port` | Decimal integer from 0 through 65535, returned as `u16` | `0` |
+| `duration_ms` | Unsigned 64-bit decimal millisecond count | `0` |
+| `log_level` | Exactly `debug`, `info`, `warn` or `error`, as a `telemetry.Level` | `Info` |
+
+Numeric input is parsed as written: whitespace, a leading plus, prefixes, separators and
+unit suffixes are invalid. Each `_or` getter returns its fallback only for an authorized but
+absent key. Denied, non-UTF-8 and invalid reads record an error and return the placeholder.
+`strings(r, key)` returns every value of a repeatable flag in command-line order or, when the
+flag is absent, the variable's value as one element. It never splits a value.
+
+**Names.** The flag is `--` followed by the key with ASCII letters lowercased and each `_`
+written `-`: key `APP_PORT` is flag `--app-port`. A key is one or more ASCII letters, digits
+or underscores; any other key gives `KeyError(key, Invalid("a key is ASCII letters, digits
+and _"))`.
+
+**Tokens.** `new` splits the arguments once. `--` ends the flags. `--name=value` attaches a
+value, which may be empty or start with `-`. `-` is a positional. Any other token starting
+with `-`, including `-v` and `-5`, is an unknown flag. Anything else is loose: a positional,
+or the value of the flag just before it. `bool` getters read a switch, which never takes the
+next token; `--name=true` and `--name=false` also work. Every other getter reads a valued
+flag, whose value is attached or is the loose token after it. A repeated scalar flag is
+`Repeated`. Reading one key as a switch and as valued is `Invalid("read as a switch and as a
+value")`. `positionals(r, min, max)`, called after the flag getters, claims the loose tokens
+no flag took. `finish` reports every unclaimed flag as `Unknown(token)`, with the text before
+any `=`, and every unclaimed loose token as `Unexpected(token)`.
+
+| Arguments | Getters | Result |
+|---|---|---|
+| `--b pos --x 1` | `bool(B)`, `u64(X)` | `B = true`, `X = 1`, positional `pos` |
+| `--b pos --x 1` | `string(B)`, `u64(X)` | `B = "pos"`, `X = 1`, no positionals |
+| `--n -5` | `i64(N)` | `KeyError(N, NoValue)`, `Unknown("-5")` |
+| `--n=-5` | `i64(N)` | `N = -5` |
+| `a -- --x` | `positionals(0, 2)`, `u64_or(X, 7)` | `X = 7`, positionals `a`, `--x` |
+| `--x 1 --x 2` | `u64(X)` | `KeyError(X, Repeated)` |
+| `--tag a --tag=b` | `strings(TAG)` | `["a", "b"]` |
+
+**Precedence.** The flag wins over the variable and the variable wins over the fallback. A
+flag on the line means the variable is not read, so a denied or non-UTF-8 variable is no
+error then. With `source` `None`, every variable reads as absent, never denied.
+
+**Help.** A bare `--help` before `--` that no getter claims makes `finish` return
+`Error([Help(text)])` and nothing else. `text` has one line per key in call order: the flag,
+` <value>` for a valued getter, two spaces and the key, then ` (default: VALUE)` for an `_or`
+getter or ` (repeatable)` for `strings`, and finally `ARGS: min..max arguments` when
+`positionals` ran. The lines are built only when `--help` is present.
+
+**Reporting.** `push_errors(mut out, errors)` writes one line per error in getter order:
+`KEY: missing`, `read denied`, `not UTF-8`, the expected format, `no value` or `repeated
+flag`; `TOKEN: unknown flag`; `TOKEN: unexpected argument`; the usage for `Help`; and
+`and N more`. An error names the key or the token typed, never a flag's value or a
+variable's value. Keep credentials in `Secret` grants rather than `Env`.
+
+**Cost.** `new` copies the arguments into the reader. Each getter compares its flag against
+every flag token, so g getters over A argument bytes take O(g × A) steps.
+
+## JSON output
+
+`cli.envelope.ok(result)` returns `{"ok":true,"result":RESULT}`, copying `result` verbatim
+after checking it is one complete JSON value, or the `std.json.Error` when it is not.
+`cli.envelope.failed(cli.envelope.Failure(code:, message:, hint:))` returns
+`{"ok":false,"error":{"code":CODE,"message":MESSAGE,"hint":HINT}}` with each text escaped and
+`"hint":null` for `None`. Both shapes always carry every key. Write one envelope per run to
+stdout with `cli.write_out`, and keep human diagnostics on stderr.
 
 ## Progress
 

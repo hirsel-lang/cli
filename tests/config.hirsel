@@ -1,0 +1,478 @@
+// Laws for cli.config (README.md, "Config"). The expected values, diagnostics and usage text
+// are written by hand from the flag token table and the flag, then environment, then
+// fallback order the README states, not produced by the code under test.
+
+// The environment a Live Env grant naming these keys would give. A key not listed reads as
+// denied, as an ungranted key does.
+fn fixture() -> List[(String, EnvRead)] {
+    let mut t: List[(String, EnvRead)] = list.new()
+    list.push(mut t, ("MISSING", Unset))
+    list.push(mut t, ("BOOL_MISSING", Unset))
+    list.push(mut t, ("RAW", Unreadable))
+    list.push(mut t, ("BAD", Set("invalid")))
+    list.push(mut t, ("EMPTY", Set("")))
+    list.push(mut t, ("SINT", Set("-9223372036854775808")))
+    list.push(mut t, ("UINT", Set("18446744073709551615")))
+    list.push(mut t, ("TRUE", Set("true")))
+    list.push(mut t, ("FALSE", Set("false")))
+    list.push(mut t, ("PORT_LOW", Set("1")))
+    list.push(mut t, ("PORT_HIGH", Set("65535")))
+    list.push(mut t, ("PORT_ZERO", Set("0")))
+    list.push(mut t, ("PORT_NEGATIVE", Set("-1")))
+    list.push(mut t, ("PORT_OVER", Set("65536")))
+    list.push(mut t, ("PORT_BAD", Set("invalid")))
+    list.push(mut t, ("MILLIS", Set("1250")))
+    list.push(mut t, ("DURATION_SUFFIX", Set("1s")))
+    list.push(mut t, ("APP_PORT", Set("8000")))
+    list.push(mut t, ("TAG", Set("a,b")))
+    list.push(mut t, ("X", Set("6")))
+    list.push(mut t, ("LOG", Set("warn")))
+    t
+}
+
+// A reader over the space-separated words of line, with the fixture environment or none.
+fn reader(line: String, with_env: bool, max_errors: u64) -> Reader {
+    let mut words: List[String] = list.new()
+    let mut at: u64 = 0
+    while let Some((part, next)) = string.next_split(line, at, " ") {
+        if string.byte_len(part) > 0 {
+            list.push(mut words, string.from(part))
+        }
+        at = next
+    }
+    let source = if with_env {
+        Fixed(fixture())
+    } else {
+        NoEnv
+    }
+    over(take words, take source, max_errors)
+}
+
+fn holds(ok: bool, name: String) -> Result[(), ()] {
+    if !ok {
+        let mut m = string.from(name)
+        string.push(mut m, " does not hold")
+        fail(take m)
+    }
+    Ok(())
+}
+
+/// bug: a missing, denied or non-UTF-8 variable read as absent, its error reported out of
+/// getter order, or an `_or` fallback hiding a read failure.
+/// oracle: the README's error kinds and push_errors format, written out by hand.
+@test
+fn read_failures_keep_getter_order() -> Result[(), ()] {
+    holds(read_errors(), "read_errors")
+}
+
+/// bug: an empty value replaced by the fallback, a typed getter misreading its range ends, or
+/// an `_or` getter ignoring its fallback for an absent key.
+/// oracle: the README's value table: u64 and i64 range ends, exact true and false.
+@test
+fn typed_getters_and_fallbacks() -> Result[(), ()] {
+    holds(defaults_and_success(), "defaults_and_success")?
+    holds(zero_ports(), "zero_ports")
+}
+
+/// bug: an out-of-range or suffixed value accepted, or a diagnostic that drops the expected
+/// format or leaks the value.
+/// oracle: the README's value table and each getter's Invalid text, written out by hand.
+@test
+fn invalid_values_name_the_format() -> Result[(), ()] {
+    holds(invalid_values_and_ports(), "invalid_values_and_ports")
+}
+
+/// bug: errors past max_errors kept, or the More(n) count wrong, including for a zero bound.
+/// oracle: the README: the first max_errors errors, then one More(n) for the rest.
+@test
+fn errors_past_the_bound_are_counted() -> Result[(), ()] {
+    holds(bounded_errors(), "bounded_errors")
+}
+
+/// bug: a flag token, an attached or following value, `--`, `-`, a repeat, an unknown flag,
+/// a loose token, flag-over-environment precedence, help usage or the error budget read wrongly.
+/// oracle: the README's flag token and ambiguity tables, written out row by row.
+@test
+fn flag_table() -> Result[(), ()] {
+    let mut rows: List[String] = list.new()
+    list.push(mut rows, "--b pos --x 1")
+    list.push(mut rows, "--b pos --x 1")
+    list.push(mut rows, "--s --x 1")
+    list.push(mut rows, "--n -5")
+    list.push(mut rows, "--n=-5")
+    list.push(mut rows, "--x")
+    list.push(mut rows, "--y=secret 3 -v=secret --no-x")
+    list.push(mut rows, "a -- --x --help - --")
+    list.push(mut rows, "--x 1 --x 2")
+    list.push(mut rows, "--tag a --tag=b --tag=")
+    list.push(mut rows, "--app-port 9000 --raw=visible --denied=true --empty= --false=false")
+    list.push(mut rows, "--app-port=secret --raw --denied=secret")
+    list.push(mut rows, "--help --unknown=secret bad")
+    list.push(mut rows, "--help --level=error")
+    list.push(mut rows, "--s - --tag --tag=good - --tag")
+    list.push(mut rows, "--b one two")
+    list.push(mut rows, "--x 1 --x")
+    list.push(mut rows, "--help=secret --port 2 --_name=secret --app-port 81")
+    list.push(mut rows, "--_name=secret --=secret ---name=ok")
+    list.push(mut rows, "--b=true --log=INFO --x -5 pos")
+    list.push(mut rows, "--b word")
+    for i in 0 .. list.len(rows) {
+        if !flag_case(rows[i], i) {
+            let mut m = string.from("flag row ")
+            string.push(mut m, "\(i): `\(rows[i])` does not hold")
+            fail(take m)
+        }
+    }
+    Ok(())
+}
+
+fn read_errors() -> bool {
+    let mut r = reader("", true, 3)
+    let missing = string(mut r, "MISSING")
+    let denied = bool_or(mut r, "DENIED", true)
+    let raw = string_or(mut r, "RAW", "fallback")
+    let Error(errors) = finish(take r) else {
+        return false
+    }
+    if missing != "" || denied || raw != "" || list.len(errors) != 3 {
+        return false
+    }
+    let KeyError(m, Missing) = errors[0] else {
+        return false
+    }
+    let KeyError(b, Denied) = errors[1] else {
+        return false
+    }
+    let KeyError(c, NonUtf8) = errors[2] else {
+        return false
+    }
+    m == "MISSING"
+        && b == "DENIED"
+        && c == "RAW"
+        && error_text(errors) == "MISSING: missing\nDENIED: read denied\nRAW: not UTF-8"
+}
+
+fn defaults_and_success() -> bool {
+    let mut r = reader("", true, 0)
+    let empty = string_or(mut r, "EMPTY", "fallback")
+    let text = string(mut r, "BAD")
+    let fallback = string_or(mut r, "MISSING", "fallback")
+    let big = u64(mut r, "UINT")
+    let small = i64(mut r, "SINT")
+    let yes = bool(mut r, "TRUE")
+    let no = bool_or(mut r, "FALSE", true)
+    let elapsed = duration_ms(mut r, "MILLIS")
+    let ud = u64_or(mut r, "MISSING", 11)
+    let id = i64_or(mut r, "MISSING", -12)
+    let bd = bool_or(mut r, "BOOL_MISSING", true)
+    let pd = port_or(mut r, "MISSING", 8080)
+    let dd = duration_ms_or(mut r, "MISSING", 13)
+    let Ok(()) = finish(take r) else {
+        return false
+    }
+    empty == ""
+        && text == "invalid"
+        && fallback == "fallback"
+        && big == 18446744073709551615
+        && small == -9223372036854775808
+        && yes
+        && !no
+        && elapsed == 1250
+        && ud == 11
+        && id == -12
+        && bd
+        && pd == 8080
+        && dd == 13
+}
+
+fn zero_ports() -> bool {
+    let mut r = reader("--app-port=0", true, 3)
+    let from_env = port(mut r, "PORT_ZERO")
+    let from_flag = port(mut r, "APP_PORT")
+    let fallback = port_or(mut r, "MISSING", 0)
+    from_env == 0 && from_flag == 0 && fallback == 0 && passed(take r)
+}
+
+fn invalid_values_and_ports() -> bool {
+    let mut r = reader("", true, 6)
+    let bad_unsigned = u64_or(mut r, "BAD", 9)
+    let bad_signed = i64_or(mut r, "UINT", -9)
+    let bad_time = duration_ms_or(mut r, "DURATION_SUFFIX", 10)
+    let low = port(mut r, "PORT_LOW")
+    let high = port_or(mut r, "PORT_HIGH", 8080)
+    let negative = port(mut r, "PORT_NEGATIVE")
+    let over = port_or(mut r, "PORT_OVER", 8080)
+    let bad = port(mut r, "PORT_BAD")
+    let Error(errors) = finish(take r) else {
+        return false
+    }
+    if bad_unsigned != 0
+        || bad_signed != 0
+        || bad_time != 0
+        || low != 1
+        || high != 65535
+        || negative != 0
+        || over != 0
+        || bad != 0
+        || list.len(errors) != 6 {
+        return false
+    }
+    let KeyError(key, Invalid(reason)) = errors[0] else {
+        return false
+    }
+    key == "BAD"
+        && reason == "expected an unsigned 64-bit decimal integer"
+        && error_text(errors)
+            == "BAD: expected an unsigned 64-bit decimal integer\nUINT: expected a signed 64-bit decimal integer\nDURATION_SUFFIX: expected a decimal millisecond count\nPORT_NEGATIVE: expected a decimal port in 0..65535\nPORT_OVER: expected a decimal port in 0..65535\nPORT_BAD: expected a decimal port in 0..65535"
+}
+
+fn bounded_errors() -> bool {
+    let mut r = reader("", true, 1)
+    let _ = port(mut r, "PORT_OVER")
+    let bad = bool_or(mut r, "BAD", true)
+    let _ = string(mut r, "MISSING")
+    let after = port(mut r, "PORT_HIGH")
+    let Error(errors) = finish(take r) else {
+        return false
+    }
+    let mut none = reader("", true, 0)
+    let _ = string(mut none, "MISSING")
+    let Error(omitted) = finish(take none) else {
+        return false
+    }
+    if bad || after != 65535 || list.len(errors) != 2 || list.len(omitted) != 1 {
+        return false
+    }
+    let More(2) = errors[1] else {
+        return false
+    }
+    let More(1) = omitted[0] else {
+        return false
+    }
+    error_text(errors) == "PORT_OVER: expected a decimal port in 0..65535\nand 2 more"
+        && error_text(omitted) == "and 1 more"
+}
+
+fn passed(take r: Reader) -> bool {
+    match finish(take r) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn errors_are(take r: Reader, expected: String) -> bool {
+    let Error(errors) = finish(take r) else {
+        return false
+    }
+    error_text(errors) == expected
+}
+
+fn flag_case(line: String, row: u64) -> bool {
+    let mut r = reader(
+        line,
+        false,
+        if row == 19 {
+            1
+        } else {
+            8
+        },
+    )
+    match row {
+        0 => {
+            let x = u64(mut r, "X")
+            let b = bool(mut r, "B")
+            let pos = positionals(mut r, 1, 1)
+            b && x == 1 && list.len(pos) == 1 && pos[0] == "pos" && passed(take r)
+        },
+        1 => {
+            let x = u64(mut r, "X")
+            let b = string(mut r, "B")
+            x == 1 && b == "pos" && list.len(positionals(mut r, 0, 1)) == 0 && passed(take r)
+        },
+        2 => {
+            let s = string(mut r, "S")
+            let x = u64(mut r, "X")
+            s == "" && x == 1 && errors_are(take r, "S: no value")
+        },
+        3 => {
+            let n = i64(mut r, "N")
+            n == 0 && errors_are(take r, "N: no value\n-5: unknown flag")
+        },
+        4 => {
+            let n = i64(mut r, "N")
+            n == -5 && passed(take r)
+        },
+        5 => {
+            let x = u64(mut r, "X")
+            x == 0 && errors_are(take r, "X: no value")
+        },
+        6 => {
+            let x = u64_or(mut r, "X", 7)
+            x == 7
+                && errors_are(
+                    take r,
+                    "--y: unknown flag\n3: unexpected argument\n-v: unknown flag\n--no-x: unknown flag",
+                )
+        },
+        7 => {
+            let pos = positionals(mut r, 0, 4)
+            let x = u64_or(mut r, "X", 7)
+            x == 7
+                && list.len(pos) == 4
+                && pos[0] == "a"
+                && pos[1] == "--x"
+                && pos[2] == "--help"
+                && pos[3] == "-"
+                && errors_are(take r, "--: unexpected argument")
+        },
+        8 => {
+            let x = u64(mut r, "X")
+            x == 0 && errors_are(take r, "X: repeated flag")
+        },
+        9 => {
+            let tags = strings(mut r, "TAG")
+            list.len(tags) == 3
+                && tags[0] == "a"
+                && tags[1] == "b"
+                && tags[2] == ""
+                && passed(take r)
+        },
+        10 => {
+            let mut env = reader(line, true, 8)
+            let port = port_or(mut env, "APP_PORT", 8080)
+            let raw = string(mut env, "RAW")
+            let denied = bool(mut env, "DENIED")
+            let empty = string_or(mut env, "EMPTY", "backup")
+            let no = bool_or(mut env, "FALSE", true)
+            let tags = strings(mut env, "TAG")
+            let level = log_level(mut env, "LOG")
+            let fallback = u64_or(mut env, "MISSING", 9)
+            port == 9000
+                && raw == "visible"
+                && denied
+                && empty == ""
+                && !no
+                && list.len(tags) == 1
+                && tags[0] == "a,b"
+                && level == Warn
+                && fallback == 9
+                && passed(take env)
+        },
+        11 => {
+            let mut env = reader(line, true, 8)
+            let port = port_or(mut env, "APP_PORT", 8080)
+            let raw = string_or(mut env, "RAW", "backup")
+            let b = bool_or(mut env, "DENIED", true)
+            let x = u64_or(mut env, "X", 7)
+            port == 0
+                && raw == ""
+                && !b
+                && x == 6
+                && errors_are(
+                    take env,
+                    "APP_PORT: expected a decimal port in 0..65535\nRAW: no value\nDENIED: expected true or false",
+                )
+        },
+        12 => {
+            let _ = port_or(mut r, "APP_PORT", 8080)
+            let _ = bool_or(mut r, "APP_VERBOSE", false)
+            let _ = strings(mut r, "APP_TAG")
+            let _ = log_level_or(mut r, "APP_LOG", Info)
+            let _ = i64_or(mut r, "APP_OFFSET", -5)
+            let _ = string(mut r, "NEEDED")
+            let _ = positionals(mut r, 2, 4)
+            let Error(errors) = finish(take r) else {
+                return false
+            }
+            if list.len(errors) != 1 {
+                return false
+            }
+            let Help(text) = errors[0] else {
+                return false
+            }
+            text
+                == "--app-port <value>  APP_PORT (default: 8080)\n--app-verbose  APP_VERBOSE (default: false)\n--app-tag <value>  APP_TAG (repeatable)\n--app-log <value>  APP_LOG (default: info)\n--app-offset <value>  APP_OFFSET (default: -5)\n--needed <value>  NEEDED\nARGS: 2..4 arguments"
+                && error_text(errors) == text
+        },
+        13 => {
+            let help = bool(mut r, "HELP")
+            let level = log_level(mut r, "LEVEL")
+            help && level == (Error : telemetry.Level) && passed(take r)
+        },
+        14 => {
+            let _ = string(mut r, "S")
+            let tags = strings(mut r, "TAG")
+            let pos = positionals(mut r, 3, 4)
+            list.len(tags) == 1
+                && tags[0] == "good"
+                && list.len(pos) == 2
+                && pos[0] == "-"
+                && pos[1] == "-"
+                && errors_are(
+                    take r,
+                    "S: no value\nTAG: no value\nTAG: no value\nARGS: expected at least 3 arguments",
+                )
+        },
+        15 => {
+            let b = bool(mut r, "B")
+            let pos = positionals(mut r, 0, 1)
+            let again = positionals(mut r, 10, 10)
+            b
+                && list.len(pos) == 1
+                && pos[0] == "one"
+                && list.len(again) == 0
+                && errors_are(take r, "two: unexpected argument")
+        },
+        16 => {
+            let x = u64(mut r, "X")
+            x == 0 && errors_are(take r, "X: repeated flag")
+        },
+        17 => {
+            let port = port(mut r, "APP_PORT")
+            let invalid = string_or(mut r, "_name!", "backup")
+            port == 81
+                && invalid == ""
+                && errors_are(
+                    take r,
+                    "_name!: a key is ASCII letters, digits and _\n--help: unknown flag\n--port: unknown flag\n2: unexpected argument\n--_name: unknown flag",
+                )
+        },
+        18 => {
+            let output = string(mut r, "_NAME")
+            output == "ok" && errors_are(take r, "--_name: unknown flag\n--: unknown flag")
+        },
+        19 => {
+            let b = bool(mut r, "B")
+            let level = log_level_or(mut r, "LOG", Debug)
+            let x = u64(mut r, "X")
+            b
+                && level == Info
+                && x == 0
+                && errors_are(take r, "LOG: expected debug, info, warn or error\nand 3 more")
+        },
+        20 => {
+            let b = bool(mut r, "B")
+            let wrong = string(mut r, "B")
+            let s = string_or(mut r, "ABSENT", "absent")
+            let wrong_absent = bool(mut r, "ABSENT")
+            let pos = positionals(mut r, 1, 1)
+            b
+                && wrong == ""
+                && s == "absent"
+                && !wrong_absent
+                && list.len(pos) == 1
+                && pos[0] == "word"
+                && errors_are(
+                    take r,
+                    "B: read as a switch and as a value\nABSENT: read as a switch and as a value",
+                )
+        },
+        _ => false,
+    }
+}
+
+fn error_text(errors: List[ConfigError]) -> String {
+    let mut out = string.new()
+    push_errors(mut out, errors)
+    take out
+}
