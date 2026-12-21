@@ -296,7 +296,7 @@ fn colour_decision() -> Result[(), ()] {
             fail("colour row \(i)")
         }
     }
-    if !color(Auto, None, true) {
+    if !color_without_env(Auto, true) {
         fail("no environment counts as TERM not granted")
     }
     Ok(())

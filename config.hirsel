@@ -39,9 +39,9 @@ const FLAG_VALUE: u8 = 5
 
 const CONSUMED: u8 = 6
 
-// Where environment reads go. Fixed is a table for laws: a key it does not list is denied,
-// as it is for a key an Env grant does not name.
-type Source = NoEnv | Live(Env) | Fixed(List[(String, EnvRead)])
+// Where environment reads go: no environment, or the granted variables read once at new.
+// A key the table does not list is denied, as it is for a key an Env grant does not name.
+type Source = NoEnv | Fixed(List[(String, EnvRead)])
 
 type EnvRead = Unset | Set(String) | Unreadable
 
@@ -54,10 +54,27 @@ pub fn new(source: Option[Env], a: Args, max_errors: u64) -> Reader {
         }
     }
     let from = match source {
-        Some(e) => Live(e),
+        Some(e) => Fixed(snapshot(e)),
         None => NoEnv,
     }
     over(take words, take from, max_errors)
+}
+
+fn snapshot(e: Env) -> List[(String, EnvRead)] {
+    let mut table: List[(String, EnvRead)] = list.with_capacity(env.len(e))
+    for i in 0 .. env.len(e) {
+        let Some(name) = env.name(e, i) else {
+            continue
+        }
+        let read = match env.get(e, name) {
+            Ok(Some(value)) => Set(string.from(value)),
+            Ok(None) => Unset,
+            Error(Denied) => continue,
+            Error(NotUtf8) => Unreadable,
+        }
+        list.push(mut table, (string.from(name), take read))
+    }
+    table
 }
 
 fn over(take words: List[String], take source: Source, max_errors: u64) -> Reader {
@@ -227,12 +244,6 @@ fn read_env[T](
 ) -> Result[Option[T], ConfigProblem] {
     match source {
         NoEnv => Ok(None),
-        Live(e) => match env.get(e, key) {
-            Ok(Some(value)) => Ok(Some(parse(value)?)),
-            Ok(None) => Ok(None),
-            Error(Denied) => Error(Denied),
-            Error(NotUtf8) => Error(NonUtf8),
-        },
         Fixed(table) => {
             for row in table {
                 if row.0 == key {
@@ -347,14 +358,18 @@ fn parse_duration_ms(s: String) -> Result[u64, ConfigProblem] noalloc {
     }
 }
 
+fn push_string(mut text: String, value: String) {
+    string.push(mut text, value)
+}
+
 /// Returns an owned UTF-8 value, or an empty placeholder on error.
 pub fn string(mut r: Reader, key: String) -> String {
-    get(mut r, key, None, string.new(), false, parse_string, string.push)
+    get(mut r, key, None, string.new(), false, parse_string, push_string)
 }
 
 /// Uses fallback when the key is absent. Other read errors return an empty placeholder.
 pub fn string_or(mut r: Reader, key: String, take fallback: String) -> String {
-    get(mut r, key, Some(take fallback), string.new(), false, parse_string, string.push)
+    get(mut r, key, Some(take fallback), string.new(), false, parse_string, push_string)
 }
 
 /// Reads an unsigned decimal integer, or returns zero on error.

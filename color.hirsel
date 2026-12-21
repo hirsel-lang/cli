@@ -1,4 +1,4 @@
-//! Command-line argument parsing, help generation, tables, prompts, diagnostics, and Bash completion.
+//! Command-line argument parsing, help generation, tables, diagnostics, and Bash completion.
 
 /// What `--color` asked for.
 pub type ColorChoice: key = Auto | Always | Never
@@ -9,15 +9,12 @@ pub const COLOR_VARIABLES: String = "NO_COLOR,CLICOLOR,CLICOLOR_FORCE,TERM"
 // A variable as the colour decision sees it: unset, set, or not readable under the grant.
 type Var = VarUnset | VarSet(String) | VarDenied
 
-fn read_var(source: Option[Env], variable: String) -> Var {
-    match source {
-        Some(e) => match env.get(e, variable) {
-            Ok(Some(v)) => VarSet(string.from(v)),
-            Ok(None) => VarUnset,
-            Error(Denied) => VarDenied,
-            Error(NotUtf8) => VarSet(string.from("\u{fffd}")),
-        },
-        None => VarDenied,
+fn read_var(e: Env, variable: String) -> Var {
+    match env.get(e, variable) {
+        Ok(Some(v)) => VarSet(string.from(v)),
+        Ok(None) => VarUnset,
+        Error(Denied) => VarDenied,
+        Error(NotUtf8) => VarSet(string.from("\u{fffd}")),
     }
 }
 
@@ -75,12 +72,22 @@ fn decide(
 /// from `source` (without it, as if each were not granted), and whether the stream is a
 /// terminal (`stdout.is_terminal(out)` or `stderr.is_terminal(err)`).
 pub fn color(asked: ColorChoice, source: Option[Env], terminal: bool) -> bool {
-    decide(
-        asked,
-        read_var(source, "NO_COLOR"),
-        read_var(source, "CLICOLOR"),
-        read_var(source, "CLICOLOR_FORCE"),
-        read_var(source, "TERM"),
-        terminal,
-    )
+    match source {
+        Some(
+            e,
+        ) => decide(
+            asked,
+            read_var(e, "NO_COLOR"),
+            read_var(e, "CLICOLOR"),
+            read_var(e, "CLICOLOR_FORCE"),
+            read_var(e, "TERM"),
+            terminal,
+        ),
+        None => color_without_env(asked, terminal),
+    }
+}
+
+// Without an environment each variable is as if not granted.
+fn color_without_env(asked: ColorChoice, terminal: bool) -> bool {
+    decide(asked, VarDenied, VarDenied, VarDenied, VarDenied, terminal)
 }

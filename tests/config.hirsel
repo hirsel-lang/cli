@@ -2,7 +2,7 @@
 // are written by hand from the flag token table and the flag, then environment, then
 // fallback order the README states, not produced by the code under test.
 
-// The environment a Live Env grant naming these keys would give. A key not listed reads as
+// The environment an Env grant naming these keys would give. A key not listed reads as
 // denied, as an ungranted key does.
 fn fixture() -> List[(String, EnvRead)] {
     let mut t: List[(String, EnvRead)] = list.new()

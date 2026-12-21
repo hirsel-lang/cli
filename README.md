@@ -1,6 +1,6 @@
 # hirsel.ai/cli
 
-Parse command-line arguments and write help, errors, tables, prompts, and
+Parse command-line arguments and write help, errors, tables and
 Bash completions in Hirsel. The parser follows clap 4's rules where they
 apply. The package uses `std@1` and pins `hirsel.ai/markdown@1`.
 
@@ -8,7 +8,7 @@ Add the package with a ceiling for the capabilities its public functions
 can reach. Your program grants capabilities at launch.
 
 ```sh
-hirsel add github:hirsel-lang/cli --allow Dir,Clock,Stdout,Stderr,Stdin,Env,Args
+hirsel add github:hirsel-lang/cli --allow Clock,Stdout,Stderr,Env,Args
 ```
 
 Use `cli.spec` and `cli.parse` for arguments, `cli.config` for flat startup settings
@@ -172,20 +172,8 @@ write errors can still become a nonzero status.
 
 ## Prompts
 
-Create `cli.prompt_input(i, max_bytes)` from `Stdin` and pass it by `mut` to each
-prompt. It retains any bytes buffered for later lines.
-`cli.prompt_line(mut reader, err, text, no_input)` writes a sanitized prompt to
-stderr and reads one UTF-8 line, stripping LF or CRLF. It returns `None` at EOF
-and `PromptUnavailable` if stdin is a pipe or `--no-input` is set.
-`cli.prompt_secret(i, err, text, uses, no_input)` writes the prompt the same way, then
-reads one line with echo off through `stdin.read_secret` and returns it as a `Secret`
-with policy `uses`. The program never holds the typed bytes. It returns `None` at EOF,
-`PromptUnavailable` as `prompt_line` does, and `PromptSecret(e)` for the read's other
-errors, such as `Empty`, `TooLong`, `Busy` or `Policy`. The terminal discards
-typed-ahead input when echo goes off, so a line buffered in a reader is not the secret.
-`cli.confirm(mut reader, err, question, assume_yes, no_input)` accepts `y` or
-`yes` after ASCII trimming and case folding. `--yes` accepts immediately.
-Otherwise, EOF, a different answer or unavailable input declines.
+Prompts live in the separate `hirsel.ai/prompt` package in [`prompt/`](prompt/README.md),
+so a program that never reads `Stdin` does not grant it to cli.
 
 ## Config
 
@@ -262,8 +250,9 @@ any `=`, and every unclaimed loose token as `Unexpected(token)`.
 | `--tag a --tag=b` | `strings(TAG)` | `["a", "b"]` |
 
 **Precedence.** The flag wins over the variable and the variable wins over the fallback. A
-flag on the line means the variable is not read, so a denied or non-UTF-8 variable is no
-error then. With `source` `None`, every variable reads as absent, never denied.
+flag on the line means the variable is not consulted, so a denied or non-UTF-8 variable is
+no error then. With `source` `None`, every variable reads as absent, never denied. `new`
+reads each variable the grant names once, and the getters look keys up in that copy.
 
 **Help.** A bare `--help` before `--` that no getter claims makes `finish` return
 `Error([Help(text)])` and nothing else. `text` has one line per key in call order: the flag,

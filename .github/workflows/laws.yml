@@ -4,9 +4,6 @@ on:
   pull_request:
   push:
     branches: [main]
-  schedule:
-    - cron: '45 0 * * *'
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,3 +17,30 @@ jobs:
     uses: hirsel-lang/.github/.github/workflows/package-laws.yml@11b0538f2a0a177f1e6dff9fa81c74cca3e28200
     with:
       package-store: vendor
+      tests: |
+        . --grant Tasks
+      checks: |
+        (cd prompt && hirsel fmt --check . && hirsel check . --frozen --package-store ../vendor)
+      required: |
+        hirsel.ai/cli@1/cli/colour_decision
+        hirsel.ai/cli@1/cli/commands_and_limits
+        hirsel.ai/cli@1/cli/completion_refuses_expansion
+        hirsel.ai/cli@1/cli/cross_kind_handle_fails
+        hirsel.ai/cli@1/cli/digit_short_refused
+        hirsel.ai/cli@1/cli/error_reports
+        hirsel.ai/cli@1/cli/escaped_tsv_on_a_pipe
+        hirsel.ai/cli@1/cli/help_pages
+        hirsel.ai/cli@1/cli/jaro_values
+        hirsel.ai/cli@1/cli/nonterminal_progress_is_one_line
+        hirsel.ai/cli@1/cli/one_write_per_tty_table
+        hirsel.ai/cli@1/cli/plain_markdown
+        hirsel.ai/cli@1/cli/token_table
+        hirsel.ai/cli@1/cli/writer_stops_when_stdout_closes
+        hirsel.ai/cli@1/config/errors_past_the_bound_are_counted
+        hirsel.ai/cli@1/config/flag_table
+        hirsel.ai/cli@1/config/invalid_values_name_the_format
+        hirsel.ai/cli@1/config/read_failures_keep_getter_order
+        hirsel.ai/cli@1/config/typed_getters_and_fallbacks
+        hirsel.ai/cli@1/envelope/failed_escapes_every_text
+        hirsel.ai/cli@1/envelope/ok_copies_one_complete_value
+      floors: '{". --grant Tasks": 21}'

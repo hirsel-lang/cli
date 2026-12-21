@@ -1,0 +1,27 @@
+pkg_v1.Package(
+    name: "hirsel.ai/prompt",
+    version: "1.0.0",
+    min_hirsel: "0.5.1",
+    description: Some("Terminal prompts: lines, secrets and confirmations read from Stdin."),
+    topics: Some(["cli", "terminal", "prompt"]),
+    charge: ChargeV1,
+    sources: [("prompt.hirsel", "prompt")],
+    dependencies: [
+        (
+            "term",
+            Published(
+                package: "hirsel.ai/term",
+                major: 1,
+                root: "sha256:a9c231cab7c9fa8901ed76da6bb04f003c1a8efb66c69b50c381febd56de2460",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/term",
+                    rev: "67f428a712fe4fbb48a63ffd48f69c80f650fa8f",
+                    reference: None,
+                    dir: None,
+                ),
+                authority: [],
+            ),
+        ),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    ],
+)
