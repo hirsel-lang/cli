@@ -1,6 +1,6 @@
 pkg_v1.Package(
     name: "hirsel.ai/cli",
-    version: "1.2.0",
+    version: "2.0.0",
     min_hirsel: "0.5.1",
     description: Some("Command-line parsing, help, tables and Bash completion."),
     topics: Some(["cli", "terminal", "args", "tui", "completion"]),
@@ -16,7 +16,6 @@ pkg_v1.Package(
         ("table.hirsel", "cli"),
         ("diagnostics.hirsel", "cli"),
         ("plain.hirsel", "cli"),
-        ("progress.hirsel", "progress"),
         ("config.hirsel", "config"),
         ("envelope.hirsel", "envelope"),
     ],
@@ -58,7 +57,6 @@ pkg_v1.Package(
             ("tests/parse.hirsel", "cli"),
             ("tests/output.hirsel", "cli"),
             ("tests/terminal.hirsel", "cli"),
-            ("tests/progress.hirsel", "cli"),
             ("tests/config.hirsel", "config"),
             ("tests/envelope.hirsel", "envelope"),
         ],

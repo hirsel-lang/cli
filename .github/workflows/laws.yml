@@ -19,28 +19,30 @@ jobs:
       package-store: vendor
       tests: |
         . --grant Tasks
+        progress --grant Tasks
       checks: |
+        (cd progress && hirsel fmt --check . && hirsel check . --frozen --package-store ../vendor && hirsel audit . --frozen --package-store ../vendor)
         (cd prompt && hirsel fmt --check . && hirsel check . --frozen --package-store ../vendor)
       required: |
-        hirsel.ai/cli@1/cli/colour_decision
-        hirsel.ai/cli@1/cli/commands_and_limits
-        hirsel.ai/cli@1/cli/completion_refuses_expansion
-        hirsel.ai/cli@1/cli/cross_kind_handle_fails
-        hirsel.ai/cli@1/cli/digit_short_refused
-        hirsel.ai/cli@1/cli/error_reports
-        hirsel.ai/cli@1/cli/escaped_tsv_on_a_pipe
-        hirsel.ai/cli@1/cli/help_pages
-        hirsel.ai/cli@1/cli/jaro_values
-        hirsel.ai/cli@1/cli/nonterminal_progress_is_one_line
-        hirsel.ai/cli@1/cli/one_write_per_tty_table
-        hirsel.ai/cli@1/cli/plain_markdown
-        hirsel.ai/cli@1/cli/token_table
-        hirsel.ai/cli@1/cli/writer_stops_when_stdout_closes
-        hirsel.ai/cli@1/config/errors_past_the_bound_are_counted
-        hirsel.ai/cli@1/config/flag_table
-        hirsel.ai/cli@1/config/invalid_values_name_the_format
-        hirsel.ai/cli@1/config/read_failures_keep_getter_order
-        hirsel.ai/cli@1/config/typed_getters_and_fallbacks
-        hirsel.ai/cli@1/envelope/failed_escapes_every_text
-        hirsel.ai/cli@1/envelope/ok_copies_one_complete_value
-      floors: '{". --grant Tasks": 21}'
+        hirsel.ai/cli@2/cli/colour_decision
+        hirsel.ai/cli@2/cli/commands_and_limits
+        hirsel.ai/cli@2/cli/completion_refuses_expansion
+        hirsel.ai/cli@2/cli/cross_kind_handle_fails
+        hirsel.ai/cli@2/cli/digit_short_refused
+        hirsel.ai/cli@2/cli/error_reports
+        hirsel.ai/cli@2/cli/escaped_tsv_on_a_pipe
+        hirsel.ai/cli@2/cli/help_pages
+        hirsel.ai/cli@2/cli/jaro_values
+        hirsel.ai/cli@2/cli/one_write_per_tty_table
+        hirsel.ai/cli@2/cli/plain_markdown
+        hirsel.ai/cli@2/cli/token_table
+        hirsel.ai/cli@2/cli/writer_stops_when_stdout_closes
+        hirsel.ai/cli@2/config/errors_past_the_bound_are_counted
+        hirsel.ai/cli@2/config/flag_table
+        hirsel.ai/cli@2/config/invalid_values_name_the_format
+        hirsel.ai/cli@2/config/read_failures_keep_getter_order
+        hirsel.ai/cli@2/config/typed_getters_and_fallbacks
+        hirsel.ai/cli@2/envelope/failed_escapes_every_text
+        hirsel.ai/cli@2/envelope/ok_copies_one_complete_value
+        hirsel.ai/progress@1/progress/nonterminal_progress_is_one_line
+      floors: '{". --grant Tasks": 20, "progress --grant Tasks": 1}'

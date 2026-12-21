@@ -1,9 +1,9 @@
 // hirsel.lock: written by hirsel; do not edit.
 pkg_v1.Lock(
     packages: [
-        ("hirsel.ai/cli@1", LockRow(
+        ("hirsel.ai/cli@2", LockRow(
             kind: Member(
-                version: "1.2.0",
+                version: "2.0.0",
                 dir: ".",
             ),
             edges: ["hirsel.ai/markdown@1", "hirsel.ai/term@1", "std@1"],

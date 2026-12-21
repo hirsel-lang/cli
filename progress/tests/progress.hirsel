@@ -1,12 +1,12 @@
 fn drive_plain_progress(take err: Stderr) -> Result[(), WriteError] waits {
     let (c, hand) = provide.clock(0, 0)
     let mut cursor = take hand
-    let state = progress.start(err, "fetch\r\nfiles")?
+    let state = start(err, "fetch\r\nfiles")?
     let mut p = take state
-    progress.update(mut p, err, c)?
+    update(mut p, err, c)?
     clock.advance_to(mut cursor, 200000000)
-    progress.update(mut p, err, c)?
-    progress.stop(take p, err)
+    update(mut p, err, c)?
+    stop(take p, err)
 }
 
 /// bug: progress on a pipe animates, writes CR or reads a Clock.
@@ -21,4 +21,24 @@ fn nonterminal_progress_is_one_line(tasks: Tasks) -> Result[(), ()] waits {
     no_more_writes(mut served)
     result.unwrap(result.unwrap(task.join(take child)))
     Ok(())
+}
+
+fn served_text(mut served: Served[StreamOp], want: String) waits {
+    let Some(take call) = provide.next(mut served) else {
+        fail("missing stream write")
+    }
+    let Write(len) = provide.stream_op(call)
+    let mut payload: Bytes = list.with_capacity(len)
+    provide.payload(call, 0, mut payload)
+    if payload != string.as_bytes(want) {
+        fail("stream write contained different bytes")
+    }
+    let _ = result.unwrap(provide.reply(mut served, take call, provide.stream_reply(Done)))
+}
+
+fn no_more_writes(mut served: Served[StreamOp]) waits {
+    if let Some(take extra) = provide.next(mut served) {
+        let _ = take extra
+        fail("extra stream write")
+    }
 }

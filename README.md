@@ -8,12 +8,11 @@ Add the package with a ceiling for the capabilities its public functions
 can reach. Your program grants capabilities at launch.
 
 ```sh
-hirsel add github:hirsel-lang/cli --allow Clock,Stdout,Stderr,Env,Args
+hirsel add github:hirsel-lang/cli --allow Stdout,Stderr,Env,Args
 ```
 
 Use `cli.spec` and `cli.parse` for arguments, `cli.config` for flat startup settings
-from flags and environment variables, `cli.envelope` for JSON results and
-`cli.progress.start` for progress updates.
+from flags and environment variables, and `cli.envelope` for JSON results.
 
 ## Spec
 
@@ -280,16 +279,8 @@ stdout with `cli.write_out`, and keep human diagnostics on stderr.
 
 ## Progress
 
-`cli.progress.start(err, label)` writes an initial frame to a terminal or a
-single `label...` line to a pipe. The caller passes the returned state to
-`cli.progress.update(mut p, err, clock)` from its work loop and calls
-`cli.progress.stop(take p, err)` to clear the terminal line. Use the same
-stderr throughout.
-
-The first terminal update reads the clock to start the interval. Subsequent
-updates redraw at most once per 100 ms. A pipe needs only the start line.
-Progress sanitizes the label, reads the clock only for a terminal, and keeps
-the cursor visible. It uses stderr and the passed clock, with no task grant.
+Progress lives in the separate `hirsel.ai/progress` package in
+[`progress/`](progress/README.md), so a program that shows none does not grant `Clock` to cli.
 
 ## Departures from clap
 
