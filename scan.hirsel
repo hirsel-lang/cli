@@ -68,6 +68,11 @@ pub fn parse(s: Spec, a: Args, source: Option[Env], max_errors: u64) -> Outcome 
             list.push(mut words, string.from(w))
         }
     }
+    parse_words(s, words, source, max_errors)
+}
+
+/// As `parse`, for a command line already split into `words`, the program name excluded.
+pub fn parse_words(s: Spec, words: List[String], source: Option[Env], max_errors: u64) -> Outcome {
     let mut reads: List[EnvRead] = list.with_capacity(list.len(s.slots))
     for slot in s.slots {
         let read = match (source, slot.env) {

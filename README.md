@@ -43,7 +43,8 @@ optional one, or a positional after a rest positional. Long help headings are no
 ## Parsing
 
 `cli.parse(s, a, source, max_errors)` returns `Run(Matches)`, `Help(Cmd)`, `Version` or
-`Failed(Failure)`. Words are read left to right:
+`Failed(Failure)`. `cli.parse_words(s, words, source, max_errors)` does the same for a
+command line already split into words, without the program name. Words are read left to right:
 
 - `-vvq` is a cluster; in a cluster a flag that takes a value takes the rest of the word, so
   `-ofile`, `-o=file` (one `=` is dropped) and `-qofile` give `file`, and `-oq` gives `q`.
