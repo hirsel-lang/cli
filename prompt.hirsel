@@ -57,7 +57,7 @@ pub fn prompt_secret(
     message: String,
     uses: String,
     no_input: bool,
-) -> Result[Option[Secret], PromptError] waits {
+) -> Result[Option[Secret[Bytes]], PromptError] waits {
     if !can_prompt(i, no_input) {
         return Error(PromptUnavailable)
     }

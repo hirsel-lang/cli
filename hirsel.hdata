@@ -27,10 +27,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/markdown",
                 major: 1,
-                root: "sha256:cf69d0b308d4261df6b84a48660fa2e31d12e9e450c076fb4b34ea3678d54a11",
+                root: "sha256:ab1a6c8332755d7638394d46af1a54fa41439056b06632994f350fce4028f53a",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/markdown",
-                    rev: "fb5408f83c48e6fec9c2f3910902fad04efee5f4",
+                    rev: "a2018dd282fac26c7242671c28b0462ddc845ade",
                     reference: None,
                     dir: None,
                 ),
@@ -42,10 +42,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/term",
                 major: 1,
-                root: "sha256:696f9bd72d61e8dc7f9515834cdb66455621a5e91bcae3cc099d8bd508336e4c",
+                root: "sha256:a9c231cab7c9fa8901ed76da6bb04f003c1a8efb66c69b50c381febd56de2460",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/term",
-                    rev: "05fb31f4420bac0d3ce092422a1f4a2fb1f3fece",
+                    rev: "67f428a712fe4fbb48a63ffd48f69c80f650fa8f",
                     reference: None,
                     dir: None,
                 ),
