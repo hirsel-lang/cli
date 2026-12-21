@@ -9,6 +9,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-24.04
+    environment: release
     steps:
       - name: Require main
         run: |
@@ -42,9 +43,19 @@ jobs:
           printf 'XDG_CONFIG_HOME=%s\n' "$XDG_CONFIG_HOME" >> "$GITHUB_ENV"
       - name: Run the package tests
         run: hirsel test . --locked --rerun --test-timeout 300 -j 2
+      - id: oidc
+        uses: hirsel-lang/.github/.github/actions/oidc-token-command@9671d64074580dfea9bb1a94aaa89357f9c305dc
+        with:
+          environment: release
       - name: Publish the release
+        env:
+          SUBJECT: ${{ steps.oidc.outputs.subject }}
+          CONTEXT: ${{ steps.oidc.outputs.context }}
+          TOKEN_COMMAND: ${{ steps.oidc.outputs.token-command }}
+          SOURCE_COMMIT: ${{ steps.oidc.outputs.source-commit }}
         run: |
           hirsel registry publish \
-            --oidc-subject subject.json \
-            --oidc-token-command ./oidc-token.sh \
-            --source-commit "$GITHUB_SHA"
+            --oidc-subject "$SUBJECT" \
+            --oidc-context "$CONTEXT" \
+            --oidc-token-command "./$TOKEN_COMMAND" \
+            --source-commit "$SOURCE_COMMIT"
