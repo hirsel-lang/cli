@@ -26,4 +26,4 @@ Otherwise, EOF, a different answer or unavailable input declines.
 ## Status
 
 `hirsel check` refuses this package for now: its terminal check and secret read are outside
-the Direct subset until the compiler supports them. Core cli does not depend on it.
+what the compiler supports. Core cli does not depend on it.
