@@ -143,7 +143,8 @@ pub fn switch(
     Switch(slot: flag(mut s, at, SWITCH, long, short, "", help_text, list.new(), false))
 }
 
-/// Declares the switch `--long` with its negation `--no-long`; the later of the two decides.
+/// Declares the switch `--long` with its negation `--no-long`. Giving both, or either twice, is
+/// `Repeated`.
 pub fn negatable(
     mut s: Spec,
     at: Cmd,
@@ -380,9 +381,6 @@ fn clashes(a: Slot, b: Slot) -> bool {
     }
     if b.negatable && negation(b.long) == a.long {
         return true
-    }
-    if a.negatable && b.negatable {
-        return false
     }
     match (a.short, b.short) {
         (Some(x), Some(y)) => x == y,

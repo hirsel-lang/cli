@@ -305,6 +305,13 @@ fn read_long(mut sc: Scan, s: Spec, words: List[String], i: u64, t: String) -> u
         sc.stopped = true
         return i
     }
+    if let Some(k) = eq {
+        if name == "help" || (name == "version" && sc.cmd == 0 && has(s.version)) {
+            let given = string.slice(body, k + 1, string.byte_len(body))
+            note(mut sc, SwitchValue("--\(name)", string.from(given)))
+            return i
+        }
+    }
     let Some((slot, negated)) = find_long(s, sc.cmd, name) else {
         let suggested = best(name, long_names(s, sc.cmd))
         note(mut sc, Unknown("--\(name)", suggested))

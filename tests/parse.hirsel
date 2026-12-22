@@ -116,7 +116,8 @@ fn failure_text(f: Failure) -> String {
 /// starting with `-`, a negative integer, a switch given a value, a repeat, `--no-x`, or the
 /// flag-then-environment-then-default order read wrongly.
 /// oracle: BRIEF-PARSING §1.3's token table and clap_lex's is_number, written out by hand;
-/// the environment rows follow the ruling's flag, then variable, then default order.
+/// the environment rows follow the ruling's flag, then variable, then default order. The tip for
+/// `---` is Jaro 0.704 (one match in 1 and 9 letters), over clap's 0.7.
 @test
 fn token_table() -> Result[(), ()] {
     let mut s = spec("app", "an app")
@@ -168,6 +169,28 @@ fn token_table() -> Result[(), ()] {
     list.push(mut rows, ("--level 2", "7", "v=0 q=- o=- colour=- level=2 files="))
     list.push(mut rows, ("", "", "v=0 q=- o=- colour=- level=1 files="))
     list.push(mut rows, ("", "seven", "Invalid(--level <N>,$APP_LEVEL=seven)"))
+    list.push(mut rows, ("-o=", "-", "v=0 q=- o='' colour=- level=1 files="))
+    list.push(mut rows, ("-vo=a=b -q", "-", "v=1 q=on o='a=b' colour=- level=1 files="))
+    list.push(mut rows, ("-qv=1", "-", "SwitchValue(-v,1)"))
+    list.push(mut rows, ("--help=x", "-", "SwitchValue(--help,x)"))
+    list.push(mut rows, ("--out --help=x", "-", "NoValue(--out <OUT>) SwitchValue(--help,x)"))
+    list.push(mut rows, ("---", "-", "Unknown(---,no-colour)"))
+    list.push(mut rows, ("--=x", "-", "Unknown(--,-)"))
+    list.push(mut rows, ("--out -- a", "-", "NoValue(--out <OUT>)"))
+    list.push(mut rows, ("--level=1_000", "-", "Invalid(--level <N>,1_000)"))
+    list.push(
+        mut rows,
+        (
+            "--level -9223372036854775808",
+            "-",
+            "v=0 q=- o=- colour=- level=-9223372036854775808 files=",
+        ),
+    )
+    list.push(
+        mut rows,
+        ("--level 9223372036854775808", "-", "Invalid(--level <N>,9223372036854775808)"),
+    )
+    list.push(mut rows, ("-é", "-", "Unknown(-é,-)"))
     for line in rows {
         let mut reads: List[EnvRead] = list.new()
         for j in 0u64 .. 6 {
@@ -313,8 +336,18 @@ fn digit_spec(c: char) -> u64 {
     f.slot
 }
 
-/// bug: a digit short name accepted, so `-5` would read as a flag and not as a negative number.
+fn two_negatable(second: char) -> u64 {
+    let mut s = spec("app", "")
+    let top = root(s)
+    let _ = negatable(mut s, top, "colour", Some('c'), "")
+    let f = negatable(mut s, top, "cache", Some(second), "")
+    f.slot
+}
+
+/// bug: a digit short name accepted, so `-5` would read as a flag and not as a negative number;
+/// or two negatable flags accepted with one short name, so the second can never be given by it.
 /// oracle: the ruling (R6): a digit short name is refused when the spec is built; a letter is not.
+/// README.md, "Spec": a name declared twice on one command is refused.
 @test
 fn digit_short_refused() -> Result[(), ()] {
     match isolate(
@@ -332,6 +365,22 @@ fn digit_short_refused() -> Result[(), ()] {
     ) {
         Ok(Ok(0)) => {}
         _ => fail("a letter short name was refused"),
+    }
+    match isolate(
+        fn() -> u64 {
+            two_negatable('c')
+        },
+    ) {
+        Ok(Ok(_)) => fail("one short name was accepted for two negatable flags"),
+        _ => {}
+    }
+    match isolate(
+        fn() -> u64 {
+            two_negatable('k')
+        },
+    ) {
+        Ok(Ok(1)) => {}
+        _ => fail("two negatable flags with their own short names were refused"),
     }
     Ok(())
 }
