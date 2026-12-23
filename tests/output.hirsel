@@ -80,7 +80,7 @@ fn tidy_like() -> Spec {
     list.push(mut whens, string.from("auto"))
     list.push(mut whens, string.from("always"))
     list.push(mut whens, string.from("never"))
-    let _ = choice(mut s, top, "color", None, "WHEN", take whens, "when to colour")
+    let _ = choice(mut s, top, "color", None, "WHEN", whens, "when to colour")
     let _ = arg(mut s, top, "FILE", "the file", false)
     s
 }
@@ -171,7 +171,7 @@ fn tidy() -> Spec {
     list.push(mut whens, string.from("auto"))
     list.push(mut whens, string.from("always"))
     list.push(mut whens, string.from("never"))
-    let _ = choice(mut s, top, "color", None, "WHEN", take whens, "When to colour the output")
+    let _ = choice(mut s, top, "color", None, "WHEN", whens, "When to colour the output")
     let _ = value(mut s, top, "out", Some('o'), "FILE", "Where to write")
     default_to(mut s, "-")
     let _ = negatable(mut s, top, "cache", None, "Use the cache")
@@ -223,7 +223,7 @@ fn unsafe_choice() -> u64 {
     let top = root(s)
     let mut picks: List[String] = list.new()
     list.push(mut picks, string.from("$(touch owned)"))
-    let _ = choice(mut s, top, "mode", None, "M", take picks, "")
+    let _ = choice(mut s, top, "mode", None, "M", picks, "")
     string.byte_len(bash_completion(s))
 }
 
