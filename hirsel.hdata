@@ -25,12 +25,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/markdown",
                 major: 1,
-                root: "sha256:ab1a6c8332755d7638394d46af1a54fa41439056b06632994f350fce4028f53a",
+                root: "sha256:9257faca8c4b1d3c4d263c03e98e06cc3bf54367689c6d03df75dfa6c4297573",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/markdown",
-                    rev: "a2018dd282fac26c7242671c28b0462ddc845ade",
-                    reference: None,
-                    dir: None,
+                    rev: "5aef19a693a280056c8e17172f5fe528a50e4897",
                 ),
                 authority: [],
             ),
@@ -40,17 +38,28 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/term",
                 major: 1,
-                root: "sha256:7b87eb3257fa1c5bd1ef4a634acd7ab8f59017463089b9c88363db7bd8004c68",
+                root: "sha256:76540d956ea0d98b6df91835cd578f666f255973b50e2a4189787b98d4dbe437",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/term",
-                    rev: "6c006ff6ec86e4aa75010388580960e23511081f",
-                    reference: None,
-                    dir: None,
+                    rev: "4d92ef41a9ef60be69740ba12c6bf4849aeb83a4",
                 ),
                 authority: [],
             ),
         ),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
+        (
+            "strsim",
+            Published(
+                package: "hirsel.ai/strsim",
+                major: 1,
+                root: "sha256:d25a994142c53662335d5ea8d151aff5163528e0e7812e4be9436e92c585ce4b",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/strsim",
+                    rev: "813c073d4a5104b56bef67947cf25339ee380213",
+                ),
+                authority: [],
+            ),
+        ),
     ],
     tests: Some(Tests(
         sources: [

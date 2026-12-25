@@ -1,88 +1,11 @@
 // Errors and suggestions (README.md, "Errors"): clap's messages, and its Jaro suggestions
-// above 0.7 (strsim 0.11.1's `jaro`, as clap 4 uses it since GH #4660).
-fn scalars(t: String) -> List[char] {
-    let mut out: List[char] = list.with_capacity(string.byte_len(t))
-    let mut at: u64 = 0
-    while let Some((c, next)) = string.next_scalar(t, at) {
-        list.push(mut out, c)
-        at = next
-    }
-    out
-}
-
-// strsim 0.11.1 `generic_jaro` over the scalars of `a` and `b`.
-fn jaro(a: String, b: String) -> f64 {
-    let x = scalars(a)
-    let y = scalars(b)
-    let n = list.len(x)
-    let m = list.len(y)
-    if n == 0 && m == 0 {
-        return 1.0
-    }
-    if n == 0 || m == 0 {
-        return 0.0
-    }
-    let mut range = if n > m {
-        n / 2
-    } else {
-        m / 2
-    }
-    range = int.saturating_sub(range, 1)
-    let mut x_hit: List[bool] = list.new()
-    list.fill(mut x_hit, n, false)
-    let mut y_hit: List[bool] = list.new()
-    list.fill(mut y_hit, m, false)
-    let mut matches: u64 = 0
-    for i in 0 .. n {
-        let low = if i > range {
-            i - range
-        } else {
-            0
-        }
-        let high = if i + range + 1 < m {
-            i + range + 1
-        } else {
-            m
-        }
-        for j in low .. high {
-            if x[i] == y[j] && !y_hit[j] {
-                x_hit[i] = true
-                y_hit[j] = true
-                matches += 1
-                break
-            }
-        }
-    }
-    if matches == 0 {
-        return 0.0
-    }
-    let mut swapped: u64 = 0
-    let mut k: u64 = 0
-    for i in 0 .. n {
-        if x_hit[i] {
-            while !y_hit[k] {
-                k += 1
-            }
-            if x[i] != y[k] {
-                swapped += 1
-            }
-            k += 1
-        }
-    }
-    swapped = swapped / 2
-    let hits: f64 = float.from_int(matches)
-    let nf: f64 = float.from_int(n)
-    let mf: f64 = float.from_int(m)
-    let kept: f64 = float.from_int(matches - swapped)
-    (hits / nf + hits / mf + kept / hits) / 3.0
-}
-
+// above 0.7 (strsim's `jaro`, as clap 4 uses it since GH #4660).
 // clap's did_you_mean: the candidates scoring above 0.7, from lowest to highest score, a
 // later candidate after an earlier one of the same score.
 fn similar(word: String, candidates: List[String]) -> List[String] {
     let mut scored: List[(f64, u64)] = list.new()
     for i in 0 .. list.len(candidates) {
-        let score = jaro(word, candidates[i])
+        let score = strsim.jaro(word, candidates[i])
         if float.gt(score, 0.7) {
             let mut at = list.len(scored)
             while at > 0 && float.gt(scored[at - 1].0, score) {

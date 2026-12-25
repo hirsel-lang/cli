@@ -55,19 +55,19 @@ fn some_words(a: String, b: String) -> List[String] {
 /// doc example "Friedrich Nietzsche"/"Jean-Paul Sartre" 0.392.
 @test
 fn jaro_values() -> Result[(), ()] {
-    if !close_to(jaro("MARTHA", "MARHTA"), 0.944) {
+    if !close_to(strsim.jaro("MARTHA", "MARHTA"), 0.944) {
         fail("MARTHA/MARHTA")
     }
-    if !close_to(jaro("DIXON", "DICKSONX"), 0.767) {
+    if !close_to(strsim.jaro("DIXON", "DICKSONX"), 0.767) {
         fail("DIXON/DICKSONX")
     }
-    if !close_to(jaro("JELLYFISH", "SMELLYFISH"), 0.896) {
+    if !close_to(strsim.jaro("JELLYFISH", "SMELLYFISH"), 0.896) {
         fail("JELLYFISH/SMELLYFISH")
     }
-    if !close_to(jaro("Friedrich Nietzsche", "Jean-Paul Sartre"), 0.392) {
+    if !close_to(strsim.jaro("Friedrich Nietzsche", "Jean-Paul Sartre"), 0.392) {
         fail("Nietzsche/Sartre")
     }
-    if !close_to(jaro("", ""), 1.0) || !close_to(jaro("a", ""), 0.0) {
+    if !close_to(strsim.jaro("", ""), 1.0) || !close_to(strsim.jaro("a", ""), 0.0) {
         fail("empty strings")
     }
     Ok(())

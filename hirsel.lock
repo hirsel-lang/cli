@@ -6,21 +6,29 @@ pkg_v1.Lock(
                 version: "2.0.0",
                 dir: ".",
             ),
-            edges: ["hirsel.ai/markdown@1", "hirsel.ai/term@1", "std@1"],
+            edges: ["hirsel.ai/markdown@1", "hirsel.ai/strsim@1", "hirsel.ai/term@1", "std@1"],
         )),
         ("hirsel.ai/markdown@1", LockRow(
             kind: Published(
-                version: "1.0.3",
-                root: "sha256:ab1a6c8332755d7638394d46af1a54fa41439056b06632994f350fce4028f53a",
-                source: Git(url: "https://github.com/hirsel-lang/markdown", rev: "a2018dd282fac26c7242671c28b0462ddc845ade"),
+                version: "1.0.4",
+                root: "sha256:9257faca8c4b1d3c4d263c03e98e06cc3bf54367689c6d03df75dfa6c4297573",
+                source: Git(url: "https://github.com/hirsel-lang/markdown", rev: "5aef19a693a280056c8e17172f5fe528a50e4897"),
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/strsim@1", LockRow(
+            kind: Published(
+                version: "1.0.0",
+                root: "sha256:d25a994142c53662335d5ea8d151aff5163528e0e7812e4be9436e92c585ce4b",
+                source: Git(url: "https://github.com/hirsel-lang/strsim", rev: "813c073d4a5104b56bef67947cf25339ee380213"),
             ),
             edges: ["std@1"],
         )),
         ("hirsel.ai/term@1", LockRow(
             kind: Published(
                 version: "1.1.0",
-                root: "sha256:7b87eb3257fa1c5bd1ef4a634acd7ab8f59017463089b9c88363db7bd8004c68",
-                source: Git(url: "https://github.com/hirsel-lang/term", rev: "6c006ff6ec86e4aa75010388580960e23511081f"),
+                root: "sha256:76540d956ea0d98b6df91835cd578f666f255973b50e2a4189787b98d4dbe437",
+                source: Git(url: "https://github.com/hirsel-lang/term", rev: "4d92ef41a9ef60be69740ba12c6bf4849aeb83a4"),
             ),
             edges: ["std@1"],
         )),

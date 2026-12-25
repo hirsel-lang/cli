@@ -18,15 +18,17 @@ fn read_var(e: Env, variable: String) -> Var {
     }
 }
 
-// Set to a non-empty value. An empty or denied variable counts as unset.
-fn nonempty(v: Var) -> Option[View[String]] in v {
+fn var_value(v: Var) -> Option[String] {
     match v {
-        VarSet(t) => if string.byte_len(t) > 0 {
-            Some(t)
-        } else {
-            None
-        },
+        VarSet(t) => Some(string.from(t)),
         _ => None,
+    }
+}
+
+fn clicolor_disabled(v: Var) -> bool {
+    match v {
+        VarSet(t) => t == "0",
+        _ => false,
     }
 }
 
@@ -37,35 +39,26 @@ fn decide(
     no_color: Var,
     clicolor: Var,
     force: Var,
-    term: Var,
+    term_var: Var,
     terminal: bool,
 ) -> bool {
-    match asked {
-        Always => return true,
-        Never => return false,
-        Auto => {}
+    let choice: term.color_policy.ColorChoice = match asked {
+        Always => Always,
+        Never => Never,
+        Auto => Auto,
     }
-    if let Some(_) = nonempty(no_color) {
-        return false
+    let term_env: Option[String] = match term_var {
+        VarDenied => Some(string.from("granted")),
+        VarUnset => None,
+        VarSet(t) => Some(string.from(t)),
     }
-    if let Some(f) = nonempty(force) {
-        if f != "0" {
-            return true
-        }
-    }
-    if let Some(c) = nonempty(clicolor) {
-        if c == "0" {
-            return false
-        }
-    }
-    match term {
-        VarDenied => {}
-        VarUnset => return false,
-        VarSet(t) => if t == "dumb" || string.byte_len(t) == 0 {
-            return false
-        },
-    }
-    terminal
+    term.color_policy.resolve_color(
+        choice,
+        terminal && !clicolor_disabled(clicolor),
+        var_value(no_color),
+        var_value(force),
+        term_env,
+    )
 }
 
 /// Whether to colour a stream: `asked` from `--color`, the variables in COLOR_VARIABLES read
