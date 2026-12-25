@@ -418,3 +418,129 @@ fn cross_kind_handle_fails() -> Result[(), ()] {
     }
     Ok(())
 }
+
+fn ref_find_long(s: Spec, cmd: u64, name: String) -> Option[(u64, bool)] {
+    for j in 0 .. list.len(s.slots) {
+        if active(s, cmd, j) {
+            if s.slots[j].long == name {
+                return Some((j, false))
+            }
+            if s.slots[j].negatable && negation(s.slots[j].long) == name {
+                return Some((j, true))
+            }
+        }
+    }
+    None
+}
+
+fn ref_find_short(s: Spec, cmd: u64, c: char) -> Option[u64] {
+    for j in 0 .. list.len(s.slots) {
+        if active(s, cmd, j) && s.slots[j].short == Some(c) {
+            return Some(j)
+        }
+    }
+    None
+}
+
+fn ref_taken(s: Spec, cmd: u64, long: String, short: Option[char], negated: bool) -> bool {
+    for j in 0 .. list.len(s.slots) {
+        if active(s, cmd, j) {
+            let f = s.slots[j]
+            if f.long == long
+                || (f.negatable && negation(f.long) == long)
+                || (negated && negation(long) == f.long)
+                || (has(short) && f.short == short) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// bug: an indexed lookup returns a sibling command's flag, misses an inherited global one or
+/// the far end of a chain, or reads `--no-x` as a flag that is not negatable; or a declaration
+/// is accepted that a lookup can then not tell apart.
+/// oracle: a scan of every slot in declaration order, over random command trees.
+@test
+fn lookup_matches_declaration_scan() -> Result[(), ()] {
+    let names = ["a", "no-a", "no-no-a", "no-", "no", "b", "no-b", "cache", "no-cache", "é"]
+    let shorts = ['a', 'b', 'c', 'n', 'é']
+    let mut g = std.rand.new(0x11d, 7)
+    let mut plain: u64 = 0
+    let mut negated: u64 = 0
+    let mut inherited: u64 = 0
+    let mut refused: u64 = 0
+    for _ in 0u64 .. 200 {
+        let mut s = spec("app", "")
+        for c in 1u64 .. 8 {
+            let _ = sub(mut s, Cmd(at: std.rand.below(mut g, c)), "c\(c)", "")
+        }
+        for _ in 0u64 .. 40 {
+            let cmd = std.rand.below(mut g, 8)
+            let long = names[std.rand.below(mut g, 9)]
+            let k = std.rand.below(mut g, 8)
+            let short: Option[char] = if k < 4 {
+                Some(shorts[k])
+            } else {
+                None
+            }
+            let negates_too = !string.starts_with(long, "no-") && std.rand.below(mut g, 2) == 0
+            let clash = ref_taken(s, cmd, long, short, negates_too)
+            if taken(s, cmd, long, short, negates_too) != clash {
+                fail("taken --\(long) on command \(cmd): the scan says \(clash)")
+            }
+            if clash {
+                refused += 1
+                continue
+            }
+            let at = Cmd(at: cmd)
+            let slot = if negates_too {
+                negatable(mut s, at, long, short, "").slot
+            } else {
+                switch(mut s, at, long, short, "").slot
+            }
+            let mut below_clash = false
+            for j in 0 .. slot {
+                if s.slots[j].cmd != cmd
+                    && below(s, s.slots[j].cmd, cmd)
+                    && clashes(s.slots[j], s.slots[slot]) {
+                    below_clash = true
+                }
+            }
+            if !below_clash && std.rand.below(mut g, 3) == 0 {
+                global(mut s)
+            }
+        }
+        for cmd in 0u64 .. 8 {
+            for name in names {
+                let want = ref_find_long(s, cmd, name)
+                if find_long(s, cmd, name) != want {
+                    fail("--\(name) on command \(cmd) differs from the scan")
+                }
+                if names_flag(s, cmd, "--\(name)=x") != has(want) {
+                    fail("names_flag --\(name)=x on command \(cmd) differs from the scan")
+                }
+                if let Some((j, off)) = want {
+                    if off {
+                        negated += 1
+                    } else {
+                        plain += 1
+                    }
+                    if s.slots[j].cmd != cmd {
+                        inherited += 1
+                    }
+                }
+            }
+            for c in shorts {
+                let want = ref_find_short(s, cmd, c)
+                if find_short(s, cmd, c) != want {
+                    fail("-\(c) on command \(cmd) differs from the scan")
+                }
+            }
+        }
+    }
+    if plain == 0 || negated == 0 || inherited == 0 || refused == 0 {
+        fail("the random specs miss a kind of lookup")
+    }
+    Ok(())
+}

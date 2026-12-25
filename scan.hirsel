@@ -217,14 +217,27 @@ fn active(s: Spec, cmd: u64, slot: u64) -> bool {
     f.kind < ARG && (f.cmd == cmd || (f.global && below(s, cmd, f.cmd)))
 }
 
+// The flag whose long name is `name` on `cmd`. Declaration refuses a clash, so at most one is
+// active there; flags of other commands that share the name are linked through `prior_long`.
+fn find_named(s: Spec, cmd: u64, name: String) -> Option[u64] {
+    let mut at = option.copied(map.get(s.longs, name))
+    while let Some(j) = at {
+        if active(s, cmd, j) {
+            return Some(j)
+        }
+        at = s.slots[j].prior_long
+    }
+    None
+}
+
 // The flag named `--name` (or its negation `--no-name`) on `cmd`, and whether it was negated.
 fn find_long(s: Spec, cmd: u64, name: String) -> Option[(u64, bool)] {
-    for j in 0 .. list.len(s.slots) {
-        if active(s, cmd, j) {
-            if s.slots[j].long == name {
-                return Some((j, false))
-            }
-            if s.slots[j].negatable && negation(s.slots[j].long) == name {
+    if let Some(j) = find_named(s, cmd, name) {
+        return Some((j, false))
+    }
+    if string.starts_with(name, "no-") {
+        if let Some(j) = find_named(s, cmd, string.slice(name, 3, string.byte_len(name))) {
+            if s.slots[j].negatable {
                 return Some((j, true))
             }
         }
@@ -233,10 +246,12 @@ fn find_long(s: Spec, cmd: u64, name: String) -> Option[(u64, bool)] {
 }
 
 fn find_short(s: Spec, cmd: u64, c: char) -> Option[u64] {
-    for j in 0 .. list.len(s.slots) {
-        if active(s, cmd, j) && s.slots[j].short == Some(c) {
+    let mut at = option.copied(map.get(s.shorts, c))
+    while let Some(j) = at {
+        if active(s, cmd, j) {
             return Some(j)
         }
+        at = s.slots[j].prior_short
     }
     None
 }

@@ -64,14 +64,18 @@ type Slot {
     fallback: Option[String],
     negatable: bool,
     required: bool,
-    global: bool
+    global: bool,
+    prior_long: Option[u64],
+    prior_short: Option[u64]
 }
 
 /// A program's commands and their flags and positionals.
 pub opaque type Spec {
     version: Option[String],
     commands: List[Command],
-    slots: List[Slot]
+    slots: List[Slot],
+    longs: Map[String, u64],
+    shorts: Map[char, u64]
 }
 
 const SWITCH: u8 = 0
@@ -102,7 +106,13 @@ pub fn spec(name: String, about: String) -> Spec {
             subs: 0,
         ),
     )
-    Spec(version: None, commands: take commands, slots: list.new())
+    Spec(
+        version: None,
+        commands: take commands,
+        slots: list.new(),
+        longs: map.new(),
+        shorts: map.new(),
+    )
 }
 
 /// The root command of `s`.
@@ -365,6 +375,13 @@ fn below(s: Spec, cmd: u64, top: u64) -> bool {
     }
 }
 
+// Whether `name` is `no-` followed by `long`.
+fn negates(name: String, long: String) -> bool {
+    string.byte_len(name) == string.byte_len(long) + 3
+        && string.starts_with(name, "no-")
+        && string.ends_with(name, long)
+}
+
 fn negation(long: String) -> String {
     let mut n = string.from("no-")
     string.push(mut n, long)
@@ -376,15 +393,26 @@ fn clashes(a: Slot, b: Slot) -> bool {
     if a.long == b.long {
         return true
     }
-    if a.negatable && negation(a.long) == b.long {
+    if a.negatable && negates(b.long, a.long) {
         return true
     }
-    if b.negatable && negation(b.long) == a.long {
+    if b.negatable && negates(a.long, b.long) {
         return true
     }
     match (a.short, b.short) {
         (Some(x), Some(y)) => x == y,
         _ => false,
+    }
+}
+
+// Whether a flag of these names would share one with a flag that `cmd` already takes.
+fn taken(s: Spec, cmd: u64, long: String, short: Option[char], negatable: bool) -> bool {
+    if has(find_long(s, cmd, long)) || (negatable && has(find_named(s, cmd, negation(long)))) {
+        return true
+    }
+    match short {
+        Some(c) => has(find_short(s, cmd, c)),
+        None => false,
     }
 }
 
@@ -397,7 +425,7 @@ fn flag(
     value_name: String,
     help_text: String,
     take choices: List[String],
-    negates: bool,
+    negatable: bool,
 ) -> u64 {
     command(s, at)
     let name = checked_word(long, "a long flag name")
@@ -428,22 +456,28 @@ fn flag(
         choices: take choices,
         env: None,
         fallback: None,
-        negatable: negates,
+        negatable,
         required: false,
         global: false,
+        prior_long: option.copied(map.get(s.longs, long)),
+        prior_short: match short {
+            Some(c) => option.copied(map.get(s.shorts, c)),
+            None => None,
+        },
     )
-    if negates && string.starts_with(made.long, "no-") {
+    if negatable && string.starts_with(made.long, "no-") {
         fail("a negatable flag's name starts with no-")
     }
-    for other in s.slots {
-        if other.kind < ARG
-            && clashes(other, made)
-            && (other.cmd == at.at || (other.global && below(s, at.at, other.cmd))) {
-            fail("a flag name is declared twice")
-        }
+    if taken(s, at.at, long, short, negatable) {
+        fail("a flag name is declared twice")
+    }
+    let slot = list.len(s.slots)
+    map.insert(mut s.longs, string.from(long), slot)
+    if let Some(c) = short {
+        map.insert(mut s.shorts, c, slot)
     }
     list.push(mut s.slots, take made)
-    list.len(s.slots) - 1
+    slot
 }
 
 fn positional(
@@ -481,6 +515,8 @@ fn positional(
             negatable: false,
             required,
             global: false,
+            prior_long: None,
+            prior_short: None,
         ),
     )
     list.len(s.slots) - 1
