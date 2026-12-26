@@ -194,10 +194,12 @@ fn section(mut out: String, heading: String, rows: List[Row], term_w: u64) {
     }
     let taken = longest + 4
     let mut next_line = false
-    for r in rows {
-        let h_w = term.width(r.about) + term.width(r.notes)
-        if term_w >= taken && 5 * taken > 2 * term_w && h_w > term_w - taken {
-            next_line = true
+    if term_w >= taken && 5 * taken > 2 * term_w {
+        for r in rows {
+            if term.width(r.about) + term.width(r.notes) > term_w - taken {
+                next_line = true
+                break
+            }
         }
     }
     for r in rows {

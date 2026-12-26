@@ -202,7 +202,7 @@ fn declare_flag(
 }
 
 fn flag_end(token: String) -> u64 noalloc {
-    match string.find(token, 0, "=") {
+    match list.find_byte(string.as_bytes(token), 0, string.byte_len(token), b'=') {
         Some(i) => i,
         None => string.byte_len(token),
     }

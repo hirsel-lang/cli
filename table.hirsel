@@ -23,20 +23,37 @@ type Column {
 }
 
 fn append_field(mut dest: String, text: String, pipe: bool) {
-    let safe = term.sanitize(text)
-    let mut at = 0u64
-    while let Some((c, next)) = string.next_scalar(safe, at) {
-        match c {
-            '\t' => string.push(mut dest, "\\t"),
-            '\n' => string.push(mut dest, "\\n"),
-            '\\' => if pipe {
-                string.push(mut dest, "\\\\")
-            } else {
-                string.push_char(mut dest, c)
-            },
-            _ => string.push_char(mut dest, c),
+    for c in string.as_bytes(text) {
+        if c >= 127 || (c < 32 && c != b'\t' && c != b'\n') {
+            append_safe_field(mut dest, term.sanitize(text), pipe)
+            return
         }
-        at = next
+    }
+    append_safe_field(mut dest, text, pipe)
+}
+
+fn append_safe_field(mut dest: String, safe: String, pipe: bool) {
+    let raw = string.as_bytes(safe)
+    let mut start = 0u64
+    for at in 0 .. list.len(raw) {
+        let c = raw[at]
+        if c != b'\t' && c != b'\n' && (!pipe || c != b'\\') {
+            continue
+        }
+        if start < at {
+            string.push(mut dest, string.slice(safe, start, at))
+        }
+        match c {
+            b'\t' => string.push(mut dest, "\\t"),
+            b'\n' => string.push(mut dest, "\\n"),
+            _ => string.push(mut dest, "\\\\"),
+        }
+        start = at + 1
+    }
+    if start == 0 {
+        string.push(mut dest, safe)
+    } else if start < list.len(raw) {
+        string.push(mut dest, string.slice(safe, start, list.len(raw)))
     }
 }
 
