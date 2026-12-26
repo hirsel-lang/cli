@@ -1,0 +1,295 @@
+type Site {
+    parent: Dir,
+    name: String,
+    absolute: String,
+    config: AppConfig,
+    expected: bool,
+}
+
+type Swap {
+    work: String,
+    previous: String,
+    target: String,
+    old_id: u64,
+    new_id: u64,
+}
+
+fn work_prefix(site: Site) -> String {
+    ".\(site.config.prefix)-update."
+}
+
+fn journal(site: Site) -> String {
+    "\(work_prefix(site))journal"
+}
+
+fn note(site: Site, reason: String, previous: String, target: String) waits {
+    let path = "\(work_prefix(site))outcome"
+    let _ = std.file.replace(
+        site.parent,
+        path,
+        string.as_bytes("\(reason) \(previous) \(target)\n"),
+    )
+}
+
+fn take_note(site: Site, mut s: Status) waits {
+    let path = "\(work_prefix(site))outcome"
+    let Some(text) = small(site.parent, path, 128) else {
+        return
+    }
+    if let Error(_) = std.file.remove(site.parent, path) {
+        return
+    }
+    let w = parts(line_end(text), " ")
+    if list.len(w) != 3 || !valid_tag(w[2]) {
+        return
+    }
+    match w[0] {
+        "changed" | "modified" | "layout" | "swap" | "handoff" | "disk" | "stopped" => {
+            transition(mut s, "failed", w[0])
+            s.available = clone(w[2])
+        },
+        _ => {},
+    }
+}
+
+fn lock_install(site: Site) -> Result[std.file.Lock, String] waits {
+    let name = ".\(site.config.prefix)-install.lock"
+    if let Ok(stat) = std.dir.stat(site.parent, name) {
+        let File = stat.kind else {
+            return Error("disk")
+        }
+    }
+    let file = std.file.open(site.parent, name, Append) ?=> |_| "disk"
+    Ok(std.file.try_lock(take file) ?=> |_| "changed")
+}
+
+fn release_lock(take held: std.file.Lock) waits {
+    let _ = std.file.unlock(take held)
+}
+
+fn absent(d: Dir, path: String) -> bool waits {
+    if let Error(NotFound) = std.dir.stat(d, path) {
+        return true
+    }
+    false
+}
+
+fn dir_id(d: Dir, path: String) -> u64 waits {
+    let Ok(stat) = std.dir.stat(d, path) else {
+        return 0
+    }
+    let Directory = stat.kind else {
+        return 0
+    }
+    stat.inode
+}
+
+fn move_dir(parent: Dir, from: String, to: String) -> Result[(), String] waits {
+    if !absent(parent, to) {
+        return Error("changed")
+    }
+    if std.path.is_name(from) && std.path.is_name(to) {
+        std.dir.rename_component(parent, component(from), component(to)) ?=> |_| "swap"
+    } else {
+        host.rename_dir(parent, from, to) ?=> |_| "swap"
+    }
+    host.sync_dir(parent) ?=> |_| "disk"
+    if let Some(base) = std.path.parent(from) {
+        host.sync_dir_at(parent, base) ?=> |_| "disk"
+    }
+    if let Some(base) = std.path.parent(to) {
+        host.sync_dir_at(parent, base) ?=> |_| "disk"
+    }
+    Ok(())
+}
+
+fn read_swap(site: Site) -> Option[Swap] waits {
+    let Some(text) = small(site.parent, journal(site), 384) else {
+        return None
+    }
+    let w = parts(line_end(text), " ")
+    if list.len(w) != 5 || compare_tags(w[1], w[2]) != Some(Less) {
+        return None
+    }
+    if !hex_text(string.strip_prefix(w[0], work_prefix(site))?, 32) {
+        return None
+    }
+    let old_id = number(w[3])?
+    let new_id = number(w[4])?
+    if old_id == 0 || new_id == 0 || old_id == new_id {
+        return None
+    }
+    Some(Swap(work: clone(w[0]), previous: clone(w[1]), target: clone(w[2]), old_id, new_id))
+}
+
+fn save_swap(site: Site, swap: Swap) -> Result[(), String] waits {
+    let text = "\(swap.work) \(swap.previous) \(swap.target) \(swap.old_id) \(swap.new_id)\n"
+    std.file.replace(site.parent, journal(site), string.as_bytes(text)) ?=> |_| "disk"
+    Ok(())
+}
+
+fn staged_path(site: Site, work: String) -> String {
+    "\(work)/x/\(tree_path(site.config))"
+}
+
+fn begin_swap(
+    site: Site,
+    install: Install,
+    work: String,
+    target: String,
+) -> Result[Swap, String] waits {
+    let d = site.parent
+    if !absent(d, journal(site))
+        || !absent(d, "\(work).old")
+        || compare_tags(target, install.tag) != Some(Greater) {
+        return Error("changed")
+    }
+    if !site.expected
+        || install.kind != "managed"
+        || !same(d, site.name, site.config.layout, install) {
+        return Error("changed")
+    }
+    if !staged_ok(d, "\(work)/x", site.config, target) {
+        return Error("layout")
+    }
+    let path = staged_path(site, work)
+    let id = dir_id(d, path)
+    if id == 0 {
+        return Error("layout")
+    }
+    let swap = Swap(
+        work: clone(work),
+        previous: clone(install.tag),
+        target: clone(target),
+        old_id: install.inode,
+        new_id: id,
+    )
+    save_swap(site, swap)?
+    move_dir(d, site.name, "\(work).old")?
+    move_dir(d, path, site.name)?
+    Ok(take swap)
+}
+
+fn clear_swap(site: Site, swap: Swap) -> Result[(), String] waits {
+    if !absent(site.parent, swap.work) {
+        std.dir.remove_all(site.parent, swap.work) ?=> |_| "disk"
+    }
+    std.file.remove(site.parent, journal(site)) ?=> |_| "disk"
+    host.sync_dir(site.parent) ?=> |_| "disk"
+    Ok(())
+}
+
+fn confirmed(site: Site, swap: Swap) -> bool waits {
+    small(site.parent, "\(swap.work)/confirmed", 32) == Some(clone(swap.target))
+}
+
+fn confirm(site: Site, swap: Swap) -> Result[(), String] waits {
+    let d = std.dir.narrow(site.parent, swap.work) ?=> |_| "disk"
+    std.file.replace(d, "confirmed", string.as_bytes(swap.target)) ?=> |_| "disk"
+    Ok(())
+}
+
+fn commit_swap(site: Site, swap: Swap) -> Result[(), String] waits {
+    if dir_id(site.parent, site.name) != swap.new_id {
+        return Error("changed")
+    }
+    let old = "\(swap.work).old"
+    if !absent(site.parent, old) {
+        if dir_id(site.parent, old) != swap.old_id {
+            return Error("changed")
+        }
+        if !confirmed(site, swap) {
+            confirm(site, swap)?
+        }
+        std.dir.remove_all(site.parent, old) ?=> |_| "disk"
+    }
+    clear_swap(site, swap)
+}
+
+fn restore(site: Site, swap: Swap, reason: String) -> Result[(), String] waits {
+    let old = "\(swap.work).old"
+    let d = site.parent
+    if dir_id(d, old) != swap.old_id {
+        return Error("changed")
+    }
+    if dir_id(d, site.name) == swap.new_id {
+        move_dir(d, site.name, staged_path(site, swap.work))?
+    }
+    move_dir(d, old, site.name)?
+    note(site, reason, swap.previous, swap.target)
+    clear_swap(site, swap)
+}
+
+// The lock owner alone settles or restores. A second launcher can only
+// record that the app at the pending inode has actually greeted it.
+fn recover(site: Site) -> Result[Option[Swap], String] waits {
+    if absent(site.parent, journal(site)) {
+        return Ok(None)
+    }
+    let Some(swap) = read_swap(site) else {
+        return Error("changed")
+    }
+    let id = dir_id(site.parent, site.name)
+    let old = "\(swap.work).old"
+    if id == swap.old_id && absent(site.parent, old) {
+        if absent(site.parent, "\(work_prefix(site))outcome") {
+            note(site, "stopped", swap.previous, swap.target)
+        }
+        clear_swap(site, swap)?
+        return Ok(None)
+    }
+    if absent(site.parent, site.name) {
+        restore(site, swap, "stopped")?
+        return Ok(None)
+    }
+    if id != swap.new_id {
+        return Error("changed")
+    }
+    if confirmed(site, swap) || absent(site.parent, old) {
+        commit_swap(site, swap)?
+        return Ok(None)
+    }
+    if dir_id(site.parent, old) != swap.old_id {
+        return Error("changed")
+    }
+    Ok(Some(take swap))
+}
+
+// The owner marker is published only after the staging lock is held.
+// Leave incomplete swaps and unrecognized siblings for their own owners.
+fn collect_staging(site: Site) waits {
+    let mut entries: List[std.dir.Entry] = list.new()
+    if let Error(_) = std.dir.list(site.parent, mut entries, None) {
+        return
+    }
+    let prefix = work_prefix(site)
+    for entry in entries {
+        let Directory = entry.kind else {
+            continue
+        }
+        let Some(id) = string.strip_prefix(entry.name, prefix) else {
+            continue
+        }
+        if !hex_text(id, 32) {
+            continue
+        }
+        let Ok(dir) = std.dir.narrow(site.parent, entry.name) else {
+            continue
+        }
+        if small(dir, "owner", 384) != Some(clone(entry.name)) {
+            continue
+        }
+        let Ok(take file) = std.dir.open_regular(dir, component("active")) else {
+            continue
+        }
+        let Ok(take held) = std.file.try_lock(take file) else {
+            continue
+        }
+        if absent(site.parent, journal(site)) && absent(site.parent, "\(entry.name).old") {
+            if let Error(_) = std.dir.remove_all(site.parent, entry.name) {
+                return
+            }
+        }
+        release_lock(take held)
+    }
+}

@@ -1,0 +1,372 @@
+pub type BundleLayout: send {
+    launcher: String,
+    libexec: String,
+    image: String,
+    version: String,
+    resources: String,
+    app: String,
+}
+
+pub fn linux(launcher: String, image: String) -> BundleLayout {
+    BundleLayout(
+        launcher: clone(launcher),
+        libexec: "libexec",
+        image: clone(image),
+        version: "VERSION",
+        resources: "",
+        app: "",
+    )
+}
+
+pub fn macos(app: String, launcher: String, image: String) -> BundleLayout {
+    BundleLayout(
+        launcher: "Contents/MacOS/\(launcher)",
+        libexec: "Contents/MacOS/libexec",
+        image: clone(image),
+        version: "Contents/Resources/VERSION",
+        resources: "Contents/Resources",
+        app: clone(app),
+    )
+}
+
+pub type AppConfig: send {
+    prefix: String,
+    releases: String,
+    bundle: String,
+    asset: String,
+    layout: BundleLayout,
+    max_archive: u64,
+    max_unpacked: u64,
+    hello_ms: u64,
+}
+
+pub fn config(prefix: String, releases: String, bundle: String, layout: BundleLayout) -> AppConfig {
+    AppConfig(
+        prefix: clone(prefix),
+        releases: clone(releases),
+        bundle: clone(bundle),
+        asset: "\(bundle).tar.gz",
+        layout: clone(layout),
+        max_archive: 536870912,
+        max_unpacked: 1073741824,
+        hello_ms: 60000,
+    )
+}
+
+fn valid_config(c: AppConfig) -> bool {
+    let l = view c.layout
+    std.path.is_name(c.prefix)
+        && std.path.is_name(c.bundle)
+        && std.path.is_name(c.asset)
+        && std.path.is_valid(l.launcher)
+        && std.path.is_valid(l.libexec)
+        && std.path.is_name(l.image)
+        && std.path.is_valid(l.version)
+        && (l.resources == "" || std.path.is_valid(l.resources))
+        && (l.app == "" || std.path.is_name(l.app))
+        && c.max_archive > 0
+        && c.max_unpacked > 0
+        && c.max_archive <= 4294967296
+        && c.max_unpacked <= 8589934592
+        && c.hello_ms > 0
+}
+
+pub type Paths {
+    runtime: String,
+    image: String,
+    cwd: String,
+}
+
+pub fn paths(layout: BundleLayout, root: String) -> Paths {
+    let lib = "\(root)/\(layout.libexec)"
+    let cwd = if layout.resources == "" {
+        clone(root)
+    } else {
+        "\(root)/\(layout.resources)"
+    }
+    Paths(runtime: "\(lib)/hirsel", image: "\(lib)/\(layout.image)", cwd: take cwd)
+}
+
+pub fn interactive(argv: List[String]) -> bool {
+    for arg in argv {
+        if arg == "--help"
+            || arg == "--headless"
+            || arg == "--update-channel"
+            || string.starts_with(arg, "--capture") {
+            return false
+        }
+    }
+    true
+}
+
+pub fn arguments(
+    layout: BundleLayout,
+    image: String,
+    argv: List[String],
+    token: String,
+) -> List[Bytes] {
+    let mut out: List[Bytes] = [b"launcher", b"run", clone(string.as_bytes(image)), b"--"]
+    for arg in argv {
+        if layout.app == "" || !string.starts_with(arg, "-psn_") {
+            list.push(mut out, clone(string.as_bytes(arg)))
+        }
+    }
+    if hex_text(token, 32) {
+        list.push(mut out, b"--update-channel")
+        list.push(mut out, clone(string.as_bytes(token)))
+    }
+    take out
+}
+
+pub fn managed_path(c: AppConfig, root: String, home: String, data: String) -> bool {
+    if c.layout.app != "" {
+        return root == "/Applications/\(c.layout.app)"
+            || (string.starts_with(home, "/") && root == "\(home)/Applications/\(c.layout.app)")
+    }
+    if data != "" {
+        return string.starts_with(data, "/") && root == "\(data)/\(c.prefix)"
+    }
+    string.starts_with(home, "/") && root == "\(home)/.local/share/\(c.prefix)"
+}
+
+fn small(d: Dir, path: String, cap: u64) -> Option[String] waits {
+    let Ok(stat) = std.dir.stat(d, path) else {
+        return None
+    }
+    let File = stat.kind else {
+        return None
+    }
+    if stat.size > cap {
+        return None
+    }
+    let mut text = string.new()
+    let Ok(()) = std.file.read_string_bounded(d, mut text, path, cap) else {
+        return None
+    }
+    Some(take text)
+}
+
+fn version(d: Dir, path: String) -> String waits {
+    let Some(text) = small(d, path, 33) else {
+        return ""
+    }
+    let v = line_end(text)
+    if valid_tag(v) {
+        return string.from(v)
+    }
+    ""
+}
+
+pub type Install: send {
+    kind: String,
+    tag: String,
+    inode: u64,
+}
+
+fn writable(d: Dir) -> bool waits {
+    let mut name = string.with_capacity(128)
+    string.push(mut name, ".write-")
+    let Ok(take file) = std.file.create_temp(d, mut name) else {
+        return false
+    }
+    let closed = std.file.close(take file)
+    let Ok(()) = std.file.remove(d, name) else {
+        return false
+    }
+    if let Error(_) = closed {
+        return false
+    }
+    true
+}
+
+pub fn classify(parent: Dir, name: String, layout: BundleLayout, expected: bool) -> Install waits {
+    let mut install = Install(kind: "dev", tag: "", inode: 0)
+    if !std.path.is_name(name) {
+        return take install
+    }
+    let Ok(st) = std.dir.stat(parent, name) else {
+        return take install
+    }
+    let Directory = st.kind else {
+        install.kind = "protected"
+        return take install
+    }
+    install.inode = st.inode
+    let Ok(d) = std.dir.narrow(parent, name) else {
+        install.kind = "protected"
+        return take install
+    }
+    install.tag = version(d, layout.version)
+    if install.tag == "" {
+        return take install
+    }
+    install.kind = if !expected {
+        "portable"
+    } else if writable(parent) && writable(d) {
+        "managed"
+    } else {
+        "protected"
+    }
+    take install
+}
+
+fn same(parent: Dir, name: String, layout: BundleLayout, install: Install) -> bool waits {
+    let Ok(st) = std.dir.stat(parent, name) else {
+        return false
+    }
+    let Directory = st.kind else {
+        return false
+    }
+    if st.inode != install.inode {
+        return false
+    }
+    let Ok(d) = std.dir.narrow(parent, name) else {
+        return false
+    }
+    version(d, layout.version) == install.tag
+}
+
+fn component(name: String) -> std.dir.Component {
+    result.unwrap(std.dir.component(clone(string.as_bytes(name))))
+}
+
+fn file_hash(d: Dir, rel: String) -> Option[String] waits {
+    let Ok(mut f) = std.dir.open_regular_at(d, string.as_bytes(rel)) else {
+        return None
+    }
+    let mut state = std.sha256.start()
+    let mut buf: Bytes = list.with_capacity(65536)
+    loop {
+        list.clear(mut buf)
+        let Ok(n) = std.file.read_into(mut f, mut buf) else {
+            return None
+        }
+        if n == 0 {
+            break
+        }
+        std.sha256.add(mut state, buf, 0, n)
+    }
+    Some(std.sha256.hex_of(std.sha256.finish(state)))
+}
+
+fn split_sum(line: String) -> Option[(String, String)] {
+    let (hex, rest) = string.split_once(line, " ")?
+    if !hex_text(hex, 64) {
+        return None
+    }
+    let name = match string.strip_prefix(rest, " ") {
+        Some(s) => string.from(s),
+        None => string.from(string.strip_prefix(rest, "*")?),
+    }
+    if !std.path.is_valid(name) {
+        return None
+    }
+    Some((string.from(hex), take name))
+}
+
+fn entry_hash(root: Dir, path: String, kind: Kind) -> Option[String] waits {
+    if let File = kind {
+        return file_hash(root, path)
+    }
+    let Symlink = kind else {
+        return None
+    }
+    let mut parent = root
+    if let Some(base) = std.path.parent(path) {
+        let Ok(dir) = std.dir.narrow(root, base) else {
+            return None
+        }
+        parent = dir
+    }
+    let mut link: Bytes = list.with_capacity(4096)
+    let Ok(n) = std.dir.read_link(parent, component(std.path.name(path)), mut link) else {
+        return None
+    }
+    if n != list.len(link) {
+        return None
+    }
+    let Ok(_) = archive.limits.link(link, 32) else {
+        return None
+    }
+    Some(std.sha256.hex(link))
+}
+
+fn owned_parent(path: String) -> Option[String] {
+    Some(string.from(std.path.parent(path)?))
+}
+
+fn matches_manifest(root: Dir, text: String, prefix: String) -> bool waits {
+    let mut files: Map[String, String] = map.new()
+    let mut dirs: Map[String, bool] = map.new()
+    let mut at = 0u64
+    while let Some((line, next)) = string.next_line(text, at) {
+        at = next
+        let Some((take sum, path)) = split_sum(line) else {
+            return false
+        }
+        let Some(name) = string.strip_prefix(path, prefix) else {
+            continue
+        }
+        if option.is_some(map.get(files, name)) {
+            return false
+        }
+        let mut dir = string.from(name)
+        while let Some(base) = owned_parent(dir) {
+            map.insert(mut dirs, string.from(base), true)
+            dir = string.from(base)
+        }
+        map.insert(mut files, string.from(name), take sum)
+    }
+    if map.len(files) == 0 {
+        return false
+    }
+    let mut walk = std.dir.walk(root, None)
+    loop {
+        let Ok(next) = std.dir.next(mut walk) else {
+            return false
+        }
+        let Some(entry) = next else {
+            break
+        }
+        if let Directory = entry.kind {
+            if option.is_none(map.get(dirs, entry.name)) {
+                return false
+            }
+        } else if prefix != "" || entry.name != "SHA256SUMS.txt" {
+            let Some(sum) = map.remove(mut files, entry.name) else {
+                return false
+            }
+            let Some(actual) = entry_hash(root, entry.name, entry.kind) else {
+                return false
+            }
+            if actual != sum {
+                return false
+            }
+        } else {
+            let File = entry.kind else {
+                return false
+            }
+        }
+    }
+    map.len(files) == 0
+}
+
+fn complete(root: Dir, layout: BundleLayout, tag: String) -> bool waits {
+    if version(root, layout.version) != tag {
+        return false
+    }
+    for path in [clone(layout.launcher), "\(layout.libexec)/hirsel"] {
+        let Ok(mut file) = std.dir.open_regular_at(root, string.as_bytes(path)) else {
+            return false
+        }
+        let Ok(true) = std.dir.classify_executable(mut file) else {
+            return false
+        }
+    }
+    let Ok(
+        _,
+    ) = std.dir.open_regular_at(root, string.as_bytes("\(layout.libexec)/\(layout.image)")) else {
+        return false
+    }
+    true
+}

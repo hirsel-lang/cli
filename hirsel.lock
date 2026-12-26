@@ -1,6 +1,21 @@
 // hirsel.lock: written by hirsel; do not edit.
 pkg_v1.Lock(
     packages: [
+        ("hirsel.ai/app_launcher@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: "app_launcher",
+            ),
+            edges: ["hirsel.ai/archive@1", "std@1"],
+        )),
+        ("hirsel.ai/archive@1", LockRow(
+            kind: Published(
+                version: "1.1.0",
+                root: "sha256:c54165da8f0de9bd702722ad95b8ece6d47c961237897520021458898e11592b",
+                source: Git(url: "https://github.com/hirsel-lang/archive", rev: "2eec027ccfc0e5b9bee8fc52998e417c18f58140"),
+            ),
+            edges: ["std@1"],
+        )),
         ("hirsel.ai/cli@2", LockRow(
             kind: Member(
                 version: "2.0.0",

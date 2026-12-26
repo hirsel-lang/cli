@@ -1,0 +1,50 @@
+pkg_v1.Package(
+    name: "hirsel.ai/app_launcher",
+    version: "1.0.0",
+    min_hirsel: "0.6.0",
+    description: Some("Launch packaged apps and supervise verified, reversible release updates."),
+    topics: Some(["desktop", "cli", "updates"]),
+    charge: ChargeV1,
+    sources: [
+        ("wire.hirsel", "launcher"),
+        ("bundle.hirsel", "launcher"),
+        ("extract.hirsel", "launcher"),
+        ("release.hirsel", "launcher"),
+        ("journal.hirsel", "launcher"),
+        ("launcher.hirsel", "launcher"),
+    ],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        (
+            "archive",
+            Published(
+                package: "hirsel.ai/archive",
+                major: 1,
+                root: "sha256:c54165da8f0de9bd702722ad95b8ece6d47c961237897520021458898e11592b",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/archive",
+                    rev: "2eec027ccfc0e5b9bee8fc52998e417c18f58140",
+                ),
+                authority: [],
+            ),
+        ),
+    ],
+    tests: Some(Tests(
+        sources: [
+            ("tests/protocol.hirsel", "launcher"),
+            ("tests/install.hirsel", "launcher"),
+            ("tests/releases.hirsel", "launcher"),
+        ],
+        root_limit: Some(1073741824),
+        grants: [
+            Dir("."),
+            Tasks,
+            Random,
+            Clock,
+            Net(Resolve("127.0.0.1")),
+            Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+            Net(Connect(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+        ],
+        runs: [],
+    )),
+)

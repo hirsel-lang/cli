@@ -1,0 +1,282 @@
+fn caps(c: AppConfig) -> archive.limits.Limits {
+    let mut limits = archive.limits.defaults()
+    limits.input_bytes = order.max(c.max_archive, c.max_unpacked)
+    limits.total_bytes = c.max_unpacked
+    limits.entry_bytes = c.max_unpacked
+    limits.entries = 32768
+    limits.steps = 1048576
+    limits
+}
+
+fn read_octal(data: Bytes) -> Result[u64, archive.limits.Error] {
+    let mut n = 0u64
+    let mut end = false
+    for b in data {
+        if b == 0 || b == 32 {
+            end = true
+        } else if b < 48 || b > 55 || end {
+            return Error(Invalid)
+        } else {
+            n = n * 8 + int.widen(b - 48)
+        }
+    }
+    Ok(n)
+}
+
+// GNU tar's ordinary entries use the old magic. Check each original header
+// before converting it. Never guess where a header lies in a PAX stream.
+fn gnu_headers(mut data: Bytes) -> Result[(), archive.limits.Error] {
+    let size = list.len(data)
+    if size < 512 || list.slice(data, 257, 265) != b"ustar  \x00" {
+        return Ok(())
+    }
+    let mut at = 0u64
+    while at + 512 <= size {
+        if data[at] == 0 {
+            break
+        }
+        if list.slice(data, at + 257, at + 265) != b"ustar  \x00"
+            || list.sum_bytes(list.slice(data, at + 345, at + 512)) != 0 {
+            return Error(Unsupported)
+        }
+        let sum = list.sum_bytes(list.slice(data, at, at + 148))
+            + 256
+            + list.sum_bytes(list.slice(data, at + 156, at + 512))
+        if read_octal(list.slice(data, at + 148, at + 156))? != sum {
+            return Error(Checksum)
+        }
+        let n = read_octal(list.slice(data, at + 124, at + 136))?
+        list.copy_from_slice(mut data, at + 257, b"ustar\x0000")
+        let mut updated = sum + 32
+        for i in 0u64 .. 6 {
+            data[at + 153 - i] = 48 + int.narrow(updated & 7)
+            updated >>= 3
+        }
+        data[at + 154] = 0
+        data[at + 155] = 32
+        at += 512 + ((n + 511) / 512) * 512
+    }
+    Ok(())
+}
+
+fn unpack_tar(c: AppConfig, input: Bytes) -> Result[Bytes, archive.limits.Error] {
+    let mut data: Bytes = list.new()
+    let limit = order.min(c.max_unpacked, list.len(input) * 256)
+    if string.ends_with(c.asset, ".tar.gz") {
+        std.flate.decode(mut data, Gzip, input, limit) ?=> |_| Invalid
+    } else if string.ends_with(c.asset, ".tar.zst") {
+        std.zstd.decode(mut data, input, limit, 33554432) ?=> |_| Invalid
+    } else {
+        return Error(Unsupported)
+    }
+    gnu_headers(mut data)?
+    Ok(take data)
+}
+
+fn u16_number(data: Bytes, at: u64) -> u64 {
+    let n: u16 = list.word_le(data, at)
+    int.widen(n)
+}
+
+// The ZIP event API omits Unix modes. Match attributes only by the validated
+// central name. DOS and mode-less writers get the two known entry points.
+fn zip_modes(data: Bytes) -> Map[Bytes, u16] {
+    let mut modes: Map[Bytes, u16] = map.new()
+    let size = list.len(data)
+    if size < 22 {
+        return take modes
+    }
+    let mut end = size - 22
+    loop {
+        if list.slice(data, end, end + 4) == b"PK\x05\x06"
+            && end + 22 + u16_number(data, end + 20) == size {
+            break
+        }
+        if end == 0 || size - end >= 65557 {
+            return take modes
+        }
+        end -= 1
+    }
+    let offset: u32 = list.word_le(data, end + 16)
+    let mut at: u64 = int.widen(offset)
+    while at + 46 <= end && list.slice(data, at, at + 4) == b"PK\x01\x02" {
+        let next = at + 46 + u16_number(data, at + 28)
+        if next > end {
+            break
+        }
+        let mode: u16 = list.word_le(data, at + 40)
+        if (data[at + 5] == 3 || data[at + 5] == 19) && mode != 0 {
+            map.insert(mut modes, clone(list.slice(data, at + 46, next)), mode & 511)
+        }
+        at = next + u16_number(data, at + 30) + u16_number(data, at + 32)
+    }
+    take modes
+}
+
+fn create_entry(
+    root: Dir,
+    path: String,
+    kind: archive.limits.Kind,
+    mode: u16,
+    target: Bytes,
+) -> Result[Option[HostFile], archive.limits.Error] waits {
+    if kind == Folder {
+        let _ = std.dir.create_dir_all(root, path) ?=> |_| Invalid
+        return Ok(None)
+    }
+    let mut dir = root
+    if let Some(base) = std.path.parent(path) {
+        dir = std.dir.create_dir_all(root, base) ?=> |_| Invalid
+    }
+    let name = std.dir.component(clone(string.as_bytes(std.path.name(path)))) ?=> |_| UnsafePath
+    if kind == SymbolicLink {
+        archive.limits.link(target, 32)?
+        std.dir.create_link(dir, name, target) ?=> |_| Invalid
+        return Ok(None)
+    }
+    let file = std.file.create_mode(dir, name, (mode & 511) | 384) ?=> |_| Invalid
+    Ok(Some(take file))
+}
+
+fn finish_file(mut file: Option[HostFile]) -> Result[(), archive.limits.Error] waits {
+    if let Some(mut f) = replace(mut file, None) {
+        host.sync(mut f) ?=> |_| Invalid
+        std.file.close(take f) ?=> |_| Invalid
+    }
+    Ok(())
+}
+
+fn chunk(mut file: Option[HostFile], payload: Bytes) -> Result[(), archive.limits.Error] waits {
+    if let Some(mut f) = file {
+        std.file.write_all(mut f, payload) ?=> |_| Invalid
+    } else {
+        return Error(Invalid)
+    }
+    Ok(())
+}
+
+fn entry_path(name: Bytes) -> Result[String, archive.limits.Error] {
+    let path = archive.safe_extract.safe_path(name, 32)?
+    Ok(string.from_utf8(take path) ?=> |_| UnsafePath)
+}
+
+fn extract_tar(
+    root: Dir,
+    data: Bytes,
+    limits: archive.limits.Limits,
+) -> Result[(), archive.limits.Error] waits {
+    archive.safe_extract.inspect_tar(data, limits)?
+    let mut file: Option[HostFile] = None
+    archive.tar.read(
+        list.len(data),
+        limits,
+        0,
+        scoped fn(at: u64, n: u64) -> Result[Bytes, archive.limits.Error] {
+            Ok(clone(list.slice(data, at, at + n)))
+        },
+        scoped fn(event: archive.tar.Event) -> Result[(), archive.limits.Error] waits {
+            match event {
+                TarEntry(m) => {
+                    finish_file(mut file)?
+                    file = create_entry(
+                        root,
+                        entry_path(m.name)?,
+                        m.kind,
+                        int.truncate(m.mode),
+                        m.link_name,
+                    )?
+                },
+                TarData(payload) => chunk(mut file, payload)?,
+            }
+            Ok(())
+        },
+    )?
+    finish_file(mut file)
+}
+
+fn extract_zip(root: Dir, data: Bytes, c: AppConfig) -> Result[(), archive.limits.Error] waits {
+    let limits = caps(c)
+    archive.safe_extract.inspect_zip(data, limits)?
+    let modes = zip_modes(data)
+    let tree = tree_path(c)
+    let mut file: Option[HostFile] = None
+    let mut link = string.new()
+    archive.zip.read(
+        list.len(data),
+        limits,
+        0,
+        scoped fn(at: u64, n: u64) -> Result[Bytes, archive.limits.Error] {
+            Ok(clone(list.slice(data, at, at + n)))
+        },
+        scoped fn(event: archive.zip.Event) -> Result[(), archive.limits.Error] waits {
+            match event {
+                ZipEntry(m) => {
+                    finish_file(mut file)?
+                    let path = entry_path(m.name)?
+                    if m.kind == SymbolicLink {
+                        if m.size > 4096 {
+                            return Error(UnsafeLink)
+                        }
+                        link = take path
+                    } else {
+                        let mode: u16 = match map.get(modes, m.name) {
+                            Some(bits) => bits,
+                            None => if path == "\(tree)/\(c.layout.launcher)"
+                                || path == "\(tree)/\(c.layout.libexec)/hirsel" {
+                                493
+                            } else {
+                                420
+                            },
+                        }
+                        file = create_entry(root, path, m.kind, mode, b"")?
+                    }
+                },
+                ZipData(payload) => if link != "" {
+                    let _ = create_entry(root, link, SymbolicLink, 0, payload)?
+                    link = ""
+                } else {
+                    chunk(mut file, payload)?
+                },
+            }
+            Ok(())
+        },
+    )?
+    finish_file(mut file)
+}
+
+fn tree_path(c: AppConfig) -> String {
+    if c.layout.app == "" {
+        return clone(c.bundle)
+    }
+    "\(c.bundle)/\(c.layout.app)"
+}
+
+fn extract(root: Dir, input: Bytes, c: AppConfig) -> Result[(), archive.limits.Error] waits {
+    if list.len(input) > c.max_archive {
+        return Error(InputLimit)
+    }
+    if string.ends_with(c.asset, ".zip") {
+        return extract_zip(root, input, c)
+    }
+    let data = unpack_tar(c, input)?
+    extract_tar(root, data, caps(c))
+}
+
+fn staged_ok(parent: Dir, work: String, c: AppConfig, tag: String) -> bool waits {
+    let Ok(d) = std.dir.narrow(parent, work) else {
+        return false
+    }
+    let Ok(bundle) = std.dir.narrow(d, c.bundle) else {
+        return false
+    }
+    let Some(sums) = small(bundle, "SHA256SUMS.txt", 1048576) else {
+        return false
+    }
+    if c.layout.app == "" {
+        return complete(bundle, c.layout, tag) && matches_manifest(bundle, sums, "")
+    }
+    let Ok(app) = std.dir.narrow(bundle, c.layout.app) else {
+        return false
+    }
+    complete(app, c.layout, tag) && matches_manifest(app, sums, "\(c.layout.app)/")
+}

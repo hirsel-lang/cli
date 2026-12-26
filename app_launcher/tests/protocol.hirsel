@@ -1,0 +1,171 @@
+@test
+fn wire_contract() -> Result[(), String] {
+    for verb in ["hello", "check", "cancel"] {
+        let r = option.unwrap(parse_request("8 \(verb)\n"))
+        assert(r.verb == verb && r.seq == 8 && r.tag == "")
+    }
+    for verb in ["update", "restart", "download"] {
+        let r = option.unwrap(parse_request("17 \(verb) v3.8.12-beta.2"))
+        assert(r.verb == verb && r.tag == "v3.8.12-beta.2")
+    }
+    for bad in [
+        "1",
+        "x hello",
+        "2 check v1.2.3",
+        "3 restart",
+        "3 cancel ",
+        "2  hello",
+        "1 update v1.2.3/../z",
+        "1 hello\n2 check",
+        "2 where",
+        "1234567890123456789 hello",
+    ] {
+        assert(option.is_none(parse_request(bad)))
+    }
+    for kind in ["managed", "protected", "portable", "dev"] {
+        for stage in [
+            "idle",
+            "checking",
+            "current",
+            "available",
+            "downloading",
+            "verifying",
+            "ready",
+            "failed",
+        ] {
+            for reason in [
+                "-",
+                "offline",
+                "http",
+                "reply",
+                "network",
+                "tool",
+                "no-asset",
+                "checksum",
+                "extract",
+                "layout",
+                "modified",
+                "changed",
+                "disk",
+                "swap",
+                "handoff",
+                "stopped",
+                "system",
+                "ahead",
+                "protected",
+                "portable",
+                "dev",
+            ] {
+                let wire = "42 \(stage) \(kind) v0.6.0 v0.7.0 13 123 \(reason)\n"
+                let s = option.unwrap(parse_status(wire))
+                assert(s.seq == 42 && s.state == stage && s.kind == kind && s.reason == reason)
+                assert(s.done == 13 && s.total == 123 && status_line(s) == wire)
+            }
+        }
+    }
+    assert(
+        status_line(option.unwrap(parse_status("1 idle dev - - 0 0 -")))
+            == "1 idle dev - - 0 0 -\n",
+    )
+    for bad in [
+        "1 idle other - - 0 0 -",
+        "0 idle dev - - 0 0 x",
+        "1 x dev - - 0 0 -",
+        "1 idle dev - - -1 0 -",
+        "1 idle dev - - 0 0 - x",
+    ] {
+        assert(option.is_none(parse_status(bad)))
+    }
+    Ok(())
+}
+
+@test
+fn release_precedence() -> Result[(), String] {
+    let tags: List[
+        String,
+    ] = [
+        "v0.6.0-alpha",
+        "v0.6.0-alpha.1",
+        "v0.6.0-alpha.2",
+        "v0.6.0-alpha.10",
+        "v0.6.0-alpha.beta",
+        "v0.6.0-beta.11",
+        "v0.6.0-rc.1",
+        "v0.6.0",
+        "v0.9.9",
+        "v0.10.0",
+        "v1.0.0",
+        "v99999999999999999999999.0.0",
+    ]
+    for i in 0u64 .. list.len(tags) {
+        for j in 0u64 .. list.len(tags) {
+            assert(compare_tags(tags[i], tags[j]) == Some(order.compare(i, j)))
+        }
+    }
+    assert(compare_tags("v1.02.0", "v1.2.0") == Some(Equal))
+    for bad in [
+        "",
+        "v",
+        "1.2.3",
+        "v0.1.",
+        "v0.1.1-",
+        "v1.2.3+4",
+        "v1.2.3\n",
+        "v1.2.3-123456789012345678901234567890",
+    ] {
+        assert(!valid_tag(bad))
+    }
+    if let Ok(
+        _,
+    ) = release_base(
+        config("demo", "http://example.test", "bundle", linux("app", "image")),
+        Production,
+    ) {
+        fail("accepted HTTP")
+    }
+    Ok(())
+}
+
+@test
+fn packaged_paths_and_arguments() -> Result[(), String] {
+    let flat = linux("demo-client", "demo-game")
+    let mac = macos("Demo.app", "Demo", "demo-game")
+    let a = paths(flat, "/data/demo")
+    let b = paths(mac, "/Applications/Demo.app")
+    assert(a.runtime == "/data/demo/libexec/hirsel" && a.cwd == "/data/demo")
+    assert(a.image == "/data/demo/libexec/demo-game")
+    assert(b.runtime == "/Applications/Demo.app/Contents/MacOS/libexec/hirsel")
+    assert(b.image == "/Applications/Demo.app/Contents/MacOS/libexec/demo-game")
+    assert(b.cwd == "/Applications/Demo.app/Contents/Resources")
+    let argv: List[String] = ["-psn_0_2", "--solo", "two words"]
+    let id = "0123456789abcdef0123456789abcdef"
+    assert(
+        arguments(mac, "image", argv, id)
+            == [
+                b"launcher",
+                b"run",
+                b"image",
+                b"--",
+                b"--solo",
+                b"two words",
+                b"--update-channel",
+                b"0123456789abcdef0123456789abcdef",
+            ],
+    )
+    assert(
+        arguments(flat, "img", argv, "")
+            == [b"launcher", b"run", b"img", b"--", b"-psn_0_2", b"--solo", b"two words"],
+    )
+    assert(interactive(argv))
+    for arg in ["--headless", "--capture", "--capture-ui", "--help", "--update-channel"] {
+        assert(!interactive(["foo", clone(arg)]))
+    }
+    let c = config("demo", "https://example.test/releases", "bundle", flat)
+    assert(managed_path(c, "/home/a/.local/share/demo", "/home/a", ""))
+    assert(!managed_path(c, "/home/a/.local/share/demo", "/home/a", "/data"))
+    assert(managed_path(c, "/data/demo", "/home/a", "/data"))
+    let m = config("demo", "https://example.test/releases", "bundle", mac)
+    assert(managed_path(m, "/Applications/Demo.app", "", ""))
+    assert(managed_path(m, "/home/a/Applications/Demo.app", "/home/a", ""))
+    Ok(())
+}

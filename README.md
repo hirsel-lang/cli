@@ -4,6 +4,9 @@ Parse command-line arguments and write help, errors, tables and
 Bash completions in Hirsel. The parser follows clap 4's rules where they
 apply. The package uses `std@1` and pins `hirsel.ai/markdown@1`.
 
+For packaged desktop apps, see [hirsel.ai/app_launcher](app_launcher/README.md)
+for launch, update and rollback support.
+
 Add the package with a ceiling for the capabilities its public functions
 can reach. Your program grants capabilities at launch.
 

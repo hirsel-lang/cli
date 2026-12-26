@@ -1,0 +1,344 @@
+fn unsigned(path: String) -> bool {
+    false
+}
+
+fn compressed(c: AppConfig, tag: String, unsafe_name: bool) -> Bytes waits {
+    let mut files = fixture_files(tag)
+    let mut raw: Bytes = list.with_capacity(98304)
+    host.random(provide.random(975), mut raw)
+    let mut sums = string.new()
+    for (name, data) in files {
+        if name != "SHA256SUMS.txt" {
+            string.push(mut sums, "\(std.sha256.hex(data))  \(name)\n")
+        }
+    }
+    string.push(mut sums, "\(std.sha256.hex(raw))  assets/data\n")
+    let _ = list.pop(mut files)
+    list.push(mut files, ("assets/data", take raw))
+    list.push(mut files, ("SHA256SUMS.txt", string.into_bytes(take sums)))
+    let mut out: Bytes = list.new()
+    if string.ends_with(c.asset, ".zip") {
+        let mut inputs: List[archive.zip.Input] = list.new()
+        for (name, data) in files {
+            list.push(
+                mut inputs,
+                archive.zip.Input(
+                    name: string.into_bytes("\(c.bundle)/\(name)"),
+                    method: Store,
+                    body: clone(data),
+                ),
+            )
+        }
+        let _ = result
+            .unwrap(archive.zip.write(
+            inputs,
+            caps(c),
+            false,
+            scoped fn(block: Bytes) -> Result[(), archive.limits.Error] {
+                list.append(mut out, block)
+                Ok(())
+            },
+        ))
+        let offset: u32 = list.word_le(out, list.len(out) - 6)
+        let mut at: u64 = int.widen(offset)
+        for _ in inputs {
+            let end = at + 46 + u16_number(out, at + 28)
+            let path = list.slice(out, at + 46, end)
+            if path == b"demo-linux/demo-client" || path == b"demo-linux/libexec/hirsel" {
+                out[at + 40] = 0xed
+            }
+            at = end + u16_number(out, at + 30) + u16_number(out, at + 32)
+        }
+        return take out
+    }
+    let mut members: List[archive.tar.Member] = list.new()
+    for (name, data) in files {
+        let mut member = archive.tar.file(
+            string.into_bytes("\(c.bundle)/\(name)"),
+            list.len(data),
+            archive.tar.Time(seconds: 0, nanos: 0),
+        )
+        if name == "demo-client" || name == "libexec/hirsel" {
+            member.mode = 493
+        }
+        list.push(mut members, take member)
+    }
+    let mut data: Bytes = list.new()
+    let _ = result
+        .unwrap(archive.tar.write(
+        members,
+        caps(c),
+        scoped fn(index: u64, at: u64, n: u64) -> Result[Bytes, archive.limits.Error] {
+            let (_, part) = files[index]
+            Ok(clone(list.slice(part, at, at + n)))
+        },
+        scoped fn(block: Bytes) -> Result[(), archive.limits.Error] {
+            list.append(mut data, block)
+            Ok(())
+        },
+    ))
+    if unsafe_name {
+        list.copy_from_slice(mut data, 0, b"../")
+    }
+    if unsafe_name || string.ends_with(c.asset, ".tar.gz") {
+        let mut pos = 0u64
+        while pos + 512 <= list.len(data) && data[pos] != 0 {
+            let length = result.unwrap(read_octal(list.slice(data, pos + 124, pos + 136)))
+            list.copy_from_slice(mut data, pos + 257, b"ustar  \x00")
+            let mut checksum = list.sum_bytes(list.slice(data, pos, pos + 148))
+                + 256
+                + list.sum_bytes(list.slice(data, pos + 156, pos + 512))
+            for j in 0u64 .. 6 {
+                data[pos + 153 - j] = 48 + int.narrow(checksum & 7)
+                checksum >>= 3
+            }
+            pos += 512 + (length + 511) / 512 * 512
+        }
+        std.flate.encode(mut out, Gzip, data, option.unwrap(std.flate.checked_level(1)))
+    } else {
+        std.zstd.encode(mut out, data, option.unwrap(std.zstd.checked_level(1)))
+    }
+    take out
+}
+
+fn serve_one(
+    mut listener: Listener,
+    clk: Clock,
+    path: String,
+    status: String,
+    body_data: Bytes,
+    progress_dir: Option[Dir],
+) waits {
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(clk), 15000)
+    let until = At(clk, deadline)
+    let (take socket, _) = result.unwrap(host.accept(mut listener, until))
+    let (mut reader, mut writer) = net.split(take socket)
+    let mut buf: Bytes = list.with_capacity(8192)
+    loop {
+        let n = result.unwrap(host.recv_bounded(mut reader, mut buf, 8192 - list.len(buf), until))
+        assert(n != 0)
+        let text = option.unwrap(string.view_utf8(buf))
+        if string.contains(text, "\r\n\r\n") {
+            assert(string.starts_with(text, "GET \(path) HTTP/1.1\r\n"))
+            break
+        }
+    }
+    let head = "HTTP/1.1 \(status)\r\nContent-Length: \(list.len(body_data))\r\nConnection: close\r\n\r\n"
+    if let Some(dir) = progress_dir {
+        result
+            .unwrap(std.net.send_all(
+            mut writer,
+            string.as_bytes(head),
+            list.slice(body_data, 0, 4096),
+            until,
+        ))
+        loop {
+            let line = option.unwrap(small(dir, "status", 256))
+            let status = option.unwrap(parse_status(line))
+            if status.done == 4096
+                && status.total == list.len(body_data)
+                && status.state == "downloading" {
+                break
+            }
+            assert(host.mono_ns(clk) < deadline)
+            host.sleep_until(clk, host.mono_ns(clk) + 1000000)
+        }
+        result
+            .unwrap(std.net.send_all(
+            mut writer,
+            list.slice(body_data, 4096, list.len(body_data)),
+            b"",
+            until,
+        ))
+    } else {
+        result.unwrap(std.net.send_all(mut writer, string.as_bytes(head), body_data, until))
+    }
+}
+
+type Fixture: send {
+    listener: Listener,
+    clk: Clock,
+    dir: Dir,
+    port: u16,
+    asset: String,
+    payload: Bytes,
+    fault: String,
+}
+
+fn serve_release(take fixture: Fixture) waits {
+    let Fixture(listener: mut listener, clk, dir, port, asset, payload, fault) = take fixture
+    let redirect = "302 Found\r\nLocation: http://127.0.0.1:\(port)/releases/tag/v0.7.0"
+    serve_one(mut listener, clk, "/releases/latest", redirect, b"", None)
+    if fault == "check" {
+        return
+    }
+    let hash = if fault == "checksum" {
+        std.sha256.hex(b"elsewhere")
+    } else {
+        std.sha256.hex(payload)
+    }
+    let sums = "\(hash)  \(asset)\n"
+    serve_one(
+        mut listener,
+        clk,
+        "/releases/download/v0.7.0/SHA256SUMS.txt",
+        "200 OK",
+        string.as_bytes(sums),
+        None,
+    )
+    serve_one(mut listener, clk, "/releases/download/v0.7.0/\(asset)", "200 OK", payload, Some(dir))
+}
+
+fn command(rt: Runtime, site: Site, dir: Dir, mut s: Session, port: u16, line: String) waits {
+    result.unwrap(std.file.replace(dir, "request", string.as_bytes(line)))
+    receive_request(rt, site, Loopback(port), dir, mut s)
+}
+
+fn await_job(rt: Runtime, site: Site, dir: Dir, mut s: Session) waits {
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(rt.clock), 20000)
+    while option.is_some(s.job) {
+        poll(unsigned, site, dir, mut s)
+        assert(host.mono_ns(rt.clock) < deadline)
+        host.sleep_until(rt.clock, host.mono_ns(rt.clock) + 1000000)
+    }
+    let actual = option.unwrap(small(dir, "status", 256))
+    assert(actual == status_line(s.status))
+}
+
+fn release_case(
+    tasks: Tasks,
+    clk: Clock,
+    n: Net,
+    format: String,
+    fault: String,
+) -> Result[(), String] waits {
+    let (parent, server) = disk(tasks, clk)
+    let mut site = fixture_site(parent)
+    site.config.asset = "demo-linux\(format)"
+    let _ = fixture_bundle(parent, "demo", "v0.6.0")
+    let dir = result.unwrap(std.dir.create_dir_all(parent, "channel"))
+    let rt = Runtime(temporary: parent, tasks, net: n, clock: clk, random: provide.random(100))
+    let mut s = session(classify(parent, "demo", site.config.layout, true))
+    command(rt, site, dir, mut s, 0, "1 hello")
+    assert(s.greeted)
+    let (take first, address) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
+    let check_server = task.spawn(
+        tasks,
+        bytes 4194304,
+        Fixture(
+            listener: take first,
+            clk,
+            dir,
+            port: address.port,
+            asset: "",
+            payload: b"",
+            fault: "check",
+        ),
+        serve_release,
+    )
+    command(rt, site, dir, mut s, address.port, "2 check")
+    await_job(rt, site, dir, mut s)
+    if s.status.state != "available" {
+        return Error("check: \(status_line(s.status))")
+    }
+    result.unwrap(task.join(take check_server))
+    assert(status_line(s.status) == "2 available managed v0.6.0 v0.7.0 0 0 -\n")
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
+    let payload = compressed(
+        site.config,
+        if fault == "layout" {
+            "v0.9.9"
+        } else {
+            "v0.7.0"
+        },
+        fault == "extract",
+    )
+    let size = list.len(payload)
+    let serve = task.spawn(
+        tasks,
+        bytes 4194304,
+        Fixture(
+            listener: take listener,
+            clk,
+            dir,
+            port: addr.port,
+            asset: clone(site.config.asset),
+            payload: take payload,
+            fault: clone(fault),
+        ),
+        serve_release,
+    )
+    command(rt, site, dir, mut s, addr.port, "3 update v0.7.0")
+    await_job(rt, site, dir, mut s)
+    if s.status.reason != fault {
+        return Error("\(format) expected \(fault), received \(status_line(s.status))")
+    }
+    result.unwrap(task.join(take serve))
+    assert(s.status.done == size && s.status.total == size)
+    if fault == "-" {
+        assert(s.status.state == "ready")
+        command(rt, site, dir, mut s, 0, "4 restart v0.8.0")
+        assert(!s.armed)
+        command(rt, site, dir, mut s, 0, "5 restart v0.7.0")
+        assert(s.armed)
+        command(rt, site, dir, mut s, 0, "4 cancel")
+        assert(s.armed)
+        let pending = restart(unsigned, site, mut s)?
+        assert(version(parent, "demo/VERSION") == "v0.7.0")
+        let (e, port) = provide.exec(bytes 8192)
+        let program = std.sim.exec.Program(
+            name: "demo-client",
+            exit: Immediate(7),
+            stdout: b"",
+            stderr: b"",
+        )
+        let mock = task.spawn(
+            tasks,
+            bytes 1048576,
+            std.sim.exec.Server(program: take program, time: clk, port: take port),
+            serve_mock,
+        )
+        let code = handoff(
+            site,
+            clk,
+            take pending,
+            scoped fn() -> Result[Proc, ExecError] waits {
+                let launch = Launch(
+                    program: "demo-client",
+                    args: [b"two words"],
+                    env: [],
+                    dir: "cwd",
+                    path: "",
+                    io: Streams(stdin: Discard, stdout: Discard, stderr: Discard),
+                )
+                let Spawned(take child, _, _, _) = std.process.spawn(e, launch) ?=> |_| Denied
+                let _ = result.unwrap(settle(site, startup(site), true))
+                Ok(take child)
+            },
+        )?
+        assert(code == Some(7u8) && absent(parent, journal(site)))
+        let _ = std.task.cancel_join(take mock)
+        assert(version(parent, "demo/VERSION") == "v0.7.0")
+    } else {
+        assert(s.status.state == "failed" && s.work == "")
+        assert(version(parent, "demo/VERSION") == "v0.6.0")
+    }
+    let _ = std.task.cancel_join(take server)
+    Ok(())
+}
+
+@test
+fn loopback_archive_formats(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] waits {
+    for format in [".tar.gz", ".tar.zst", ".zip"] {
+        release_case(tasks, clk, n, format, "-")?
+    }
+    Ok(())
+}
+
+@test
+fn loopback_refusals(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] waits {
+    for fault in ["checksum", "layout", "extract"] {
+        release_case(tasks, clk, n, ".tar.gz", fault)?
+    }
+    Ok(())
+}

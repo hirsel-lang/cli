@@ -1,0 +1,265 @@
+type Origin: send = Production | Loopback(u16)
+
+type Progress: send {
+    done: u64,
+    total: u64,
+    verifying: bool,
+}
+
+type Job: send {
+    net: Net,
+    clock: Clock,
+    tasks: Tasks,
+    config: AppConfig,
+    origin: Origin,
+    staging: Dir,
+    status: Status,
+    progress: Sender[Progress],
+}
+
+fn release_base(c: AppConfig, origin: Origin) -> Result[String, String] {
+    match origin {
+        Production => if string.starts_with(c.releases, "https://") {
+            Ok(clone(c.releases))
+        } else {
+            Error("reply")
+        },
+        Loopback(port) => Ok("http://127.0.0.1:\(port)/releases"),
+    }
+}
+
+fn request(url: String) -> std.http_client.Fetch {
+    std.http_client.Fetch(
+        method: "GET",
+        url: clone(url),
+        headers: [
+            std.http_client.Header(name: "user-agent", value: Public(b"Hirsel-App-Launcher/1")),
+        ],
+        body: [],
+    )
+}
+
+fn fetch_reason(err: std.http_client.FetchError) -> String {
+    match err {
+        Resolve(_) | NoAddress | Http(Connect(_)) | Http(Receive(_)) | Http(Deadline) => "offline",
+        Scheme
+            | UserInfo
+            | Location
+            | RedirectDenied
+            | TooManyRedirects
+            | Http(TooLarge)
+            | Http(MalformedHead) => "reply",
+        _ => "network",
+    }
+}
+
+fn latest(
+    client: std.http_client.Client,
+    clock: Clock,
+    base: String,
+) -> Result[String, String] waits {
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 30000)
+    let response = std.http_client.fetch_guarded(
+        client,
+        request("\(base)/latest"),
+        deadline,
+        scoped fn() -> Option[()] {
+            Some(())
+        },
+    )
+        ?=> |e| fetch_reason(e)
+    let head = std.http_client.fetch_head(response)
+    let code = std.http_client.status(head)
+    if code >= 400 {
+        return Error("http")
+    }
+    if code != 301 && code != 302 && code != 303 && code != 307 && code != 308 {
+        return Error("reply")
+    }
+    let mut tag = string.new()
+    for i in 0u64 .. std.http_client.field_count(head) {
+        let Some((name, value)) = std.http_client.field_at(head, i) else {
+            return Error("reply")
+        }
+        let Some(key) = string.view_utf8(name) else {
+            return Error("reply")
+        }
+        if !string.eq_ignore_ascii_case(key, "location") {
+            continue
+        }
+        if tag != "" {
+            return Error("reply")
+        }
+        let Some(location) = string.view_utf8(value) else {
+            return Error("reply")
+        }
+        let Some((_, rest)) = string.split_once(base, "://") else {
+            return Error("reply")
+        }
+        let Some((_, path)) = string.split_once(rest, "/") else {
+            return Error("reply")
+        }
+        if let Some(v) = string.strip_prefix(location, "\(base)/tag/") {
+            tag = string.from(v)
+        } else if let Some(v) = string.strip_prefix(location, "/\(path)/tag/") {
+            tag = string.from(v)
+        }
+        if !valid_tag(tag) {
+            return Error("reply")
+        }
+    }
+    if tag == "" {
+        return Error("reply")
+    }
+    Ok(take tag)
+}
+
+fn asset_hash(sums: String, asset: String) -> Result[String, String] {
+    let mut found = string.new()
+    let mut at = 0u64
+    while let Some((line, next)) = string.next_line(sums, at) {
+        at = next
+        if let Some((take hash, name)) = split_sum(line) {
+            if name == asset {
+                if found != "" {
+                    return Error("reply")
+                }
+                found = take hash
+            }
+        }
+    }
+    if found == "" {
+        return Error("no-asset")
+    }
+    Ok(take found)
+}
+
+fn body(
+    client: std.http_client.Client,
+    job: Job,
+    url: String,
+    limit: u64,
+    asset: bool,
+) -> Result[(Bytes, String), String] waits {
+    let secure = match job.origin {
+        Production => true,
+        Loopback(_) => false
+    }
+    let deadline = std.clock.deadline_after_ms(
+        host.mono_ns(job.clock),
+        if asset {
+            1800000
+        } else {
+            60000
+        },
+    )
+    let mut response = std.http_client.fetch_checked(
+        client,
+        request(url),
+        std.http_client.timing(deadline, Some(15000000000), Some(60000000000)),
+        secure,
+        scoped fn(hop: std.http_client.RedirectHop) -> bool {
+            if secure {
+                return hop.https
+            }
+            hop.same_origin
+        },
+    )
+        ?=> |e| fetch_reason(e)
+    let head = std.http_client.fetch_head(response)
+    if std.http_client.status(head) != 200 {
+        return Error("http")
+    }
+    let total = match std.http_client.advertised_length(head) {
+        Some(n) => n,
+        None => 0u64
+    }
+    if total > limit {
+        return Error("reply")
+    }
+    let mut out: Bytes = list.with_capacity(total)
+    let mut block: Bytes = list.with_capacity(65536)
+    let mut hash = std.sha256.start()
+    loop {
+        list.clear(mut block)
+        let n = std.http_client.fetch_read(mut response, mut block) ?=> |e| fetch_reason(e)
+        if n == 0 {
+            break
+        }
+        if n > limit - list.len(out) {
+            return Error("reply")
+        }
+        std.sha256.add(mut hash, block, 0, n)
+        list.append(mut out, block)
+        if asset {
+            let _ = channel.try_send(
+                job.progress,
+                Progress(done: list.len(out), total, verifying: false),
+            )
+        }
+    }
+    if total != 0 && total != list.len(out) {
+        return Error("network")
+    }
+    Ok((take out, std.sha256.hex_of(std.sha256.finish(hash))))
+}
+
+fn release(job: Job, mut s: Status) -> Result[(), String] waits {
+    let c = view job.config
+    let base = release_base(c, job.origin)?
+    let mut limits = std.http_client.limits(order.max(c.max_archive, 1048576))
+    limits.conns_max = 2
+    limits.waiters_max = 2
+    limits.decode = false
+    limits.connect_ns = Some(15000000000)
+    limits.silence_ns = Some(60000000000)
+    let pool = std.http_client.pool(job.net, job.clock, job.tasks, System, PublicWeb1, limits)
+        ?=> |_| "system"
+    let client = std.http_client.handle(pool)
+    let tag = latest(client, job.clock, base)?
+    let check_only = s.state == "checking"
+    let changed = !check_only && s.available != tag
+    s.available = clone(tag)
+    let comparison = compare_tags(tag, s.installed)
+    let newer = s.installed == "" || comparison == Some(Greater)
+    if changed || check_only || !newer {
+        let reason = if changed {
+            "changed"
+        } else if check_only && comparison == Some(Less) {
+            "ahead"
+        } else {
+            "-"
+        }
+        transition(
+            mut s,
+            if newer {
+                "available"
+            } else {
+                "current"
+            },
+            reason,
+        )
+        return Ok(())
+    }
+    let url = "\(base)/download/\(tag)"
+    let (take text, _) = body(client, job, "\(url)/SHA256SUMS.txt", 1048576, false)?
+    let expected = asset_hash(string.from_utf8(take text) ?=> |_| "reply", c.asset)?
+    let (payload, digest) = body(client, job, "\(url)/\(c.asset)", c.max_archive, true)?
+    s.done = list.len(payload)
+    s.total = s.done
+    let _ = channel.send(job.progress, Progress(done: s.done, total: s.total, verifying: true))
+    if expected != digest {
+        return Error("checksum")
+    }
+    extract(job.staging, payload, c) ?=> |_| "extract"
+    transition(mut s, "ready", "-")
+    Ok(())
+}
+
+fn execute(take job: Job) -> Status waits {
+    let mut status = clone(job.status)
+    if let Error(reason) = release(job, mut status) {
+        transition(mut status, "failed", reason)
+    }
+    take status
+}

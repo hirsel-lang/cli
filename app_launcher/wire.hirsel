@@ -1,0 +1,275 @@
+pub type Request: send {
+    seq: u64,
+    verb: String,
+    tag: String,
+}
+
+pub type Status: send {
+    seq: u64,
+    state: String,
+    kind: String,
+    installed: String,
+    available: String,
+    done: u64,
+    total: u64,
+    reason: String,
+}
+
+fn digits(s: String) -> bool {
+    if s == "" {
+        return false
+    }
+    for b in string.as_bytes(s) {
+        if b < b'0' || b > b'9' {
+            return false
+        }
+    }
+    true
+}
+
+fn parts(s: String, sep: String) -> List[String] {
+    let mut out: List[String] = list.new()
+    let mut at = 0u64
+    while let Some((word, next)) = string.next_split(s, at, sep) {
+        list.push(mut out, string.from(word))
+        at = next
+    }
+    take out
+}
+
+fn line_end(s: String) -> View[String] in s {
+    if let Some(v) = string.strip_suffix(s, "\n") {
+        return v
+    }
+    view s
+}
+
+fn tag_parts(tag: String) -> Option[(List[String], List[String])] {
+    if string.byte_len(tag) > 32 {
+        return None
+    }
+    let body = string.strip_prefix(tag, "v")?
+    let mut core = string.from(body)
+    let mut pre: List[String] = list.new()
+    if let Some((v, suffix)) = string.split_once(body, "-") {
+        if suffix == "" {
+            return None
+        }
+        for b in string.as_bytes(suffix) {
+            if !(
+                b >= b'0' && b <= b'9'
+                    || b >= b'A' && b <= b'Z'
+                    || b >= b'a' && b <= b'z'
+                    || b == b'.'
+                    || b == b'-'
+            ) {
+                return None
+            }
+        }
+        core = string.from(v)
+        pre = parts(suffix, ".")
+    }
+    let nums = parts(core, ".")
+    if list.len(nums) != 3 {
+        return None
+    }
+    for n in nums {
+        if !digits(n) {
+            return None
+        }
+    }
+    Some((take nums, take pre))
+}
+
+pub fn valid_tag(tag: String) -> bool {
+    option.is_some(tag_parts(tag))
+}
+
+fn significant(n: String) -> View[String] in n {
+    let mut i = 0u64
+    while i + 1 < string.byte_len(n) && string.as_bytes(n)[i] == b'0' {
+        i += 1
+    }
+    string.slice(n, i, string.byte_len(n))
+}
+
+fn identifier(a: String, b: String) -> Order {
+    if !digits(a) {
+        if digits(b) {
+            return Greater
+        }
+        return order.compare(a, b)
+    }
+    if !digits(b) {
+        return Less
+    }
+    let x = significant(a)
+    let y = significant(b)
+    let length = order.compare(string.byte_len(x), string.byte_len(y))
+    if length != Equal {
+        return length
+    }
+    order.compare(x, y)
+}
+
+pub fn compare_tags(a: String, b: String) -> Option[Order] {
+    let (x, p) = tag_parts(a)?
+    let (y, q) = tag_parts(b)?
+    for i in 0u64 .. 3 {
+        let c = identifier(x[i], y[i])
+        if c != Equal {
+            return Some(c)
+        }
+    }
+    if list.len(p) == 0 || list.len(q) == 0 {
+        return Some(order.compare(list.len(q), list.len(p)))
+    }
+    for i in 0u64 .. list.len(p) {
+        if i >= list.len(q) {
+            return Some(Greater)
+        }
+        let c = identifier(p[i], q[i])
+        if c != Equal {
+            return Some(c)
+        }
+    }
+    Some(order.compare(list.len(p), list.len(q)))
+}
+
+fn number(s: String) -> Option[u64] {
+    if !digits(s) {
+        return None
+    }
+    match (int.parse(s) : Result[u64, ParseError]) {
+        Ok(n) => Some(n),
+        Error(_) => None,
+    }
+}
+
+pub fn parse_request(line: String) -> Option[Request] {
+    if string.byte_len(line) > 127 {
+        return None
+    }
+    let words = parts(line_end(line), " ")
+    if list.len(words) < 2 || string.byte_len(words[0]) > 18 {
+        return None
+    }
+    let seq = number(words[0])?
+    let verb = words[1]
+    match verb {
+        "hello" | "cancel" | "check" => if list.len(words) == 2 {
+            Some(Request(seq, verb: clone(verb), tag: ""))
+        } else {
+            None
+        },
+        "update" | "download" | "restart" => if list.len(words) == 3 && valid_tag(words[2]) {
+            Some(Request(seq, verb: clone(verb), tag: clone(words[2])))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+fn shown(s: String) -> View[String] in s {
+    if s == "" {
+        return "-"
+    }
+    view s
+}
+
+pub fn status_line(s: Status) -> String {
+    let installed = shown(s.installed)
+    let available = shown(s.available)
+    "\(s.seq) \(s.state) \(s.kind) \(installed) \(available) \(s.done) \(s.total) \(s.reason)\n"
+}
+
+fn parse_tag(s: String) -> Option[String] {
+    if s == "-" {
+        return Some("")
+    }
+    if valid_tag(s) {
+        return Some(clone(s))
+    }
+    None
+}
+
+pub fn parse_status(line: String) -> Option[Status] {
+    if string.byte_len(line) > 256 {
+        return None
+    }
+    let w = parts(line_end(line), " ")
+    if list.len(w) != 8 {
+        return None
+    }
+    match w[1] {
+        "idle"
+            | "checking"
+            | "current"
+            | "available"
+            | "downloading"
+            | "verifying"
+            | "ready"
+            | "failed" => {},
+        _ => return None,
+    }
+    match w[2] {
+        "managed" | "protected" | "portable" | "dev" => {},
+        _ => return None,
+    }
+    match w[7] {
+        "-"
+            | "offline"
+            | "http"
+            | "reply"
+            | "network"
+            | "tool"
+            | "no-asset"
+            | "checksum"
+            | "extract"
+            | "layout"
+            | "modified"
+            | "changed"
+            | "disk"
+            | "swap"
+            | "handoff"
+            | "stopped"
+            | "system"
+            | "ahead"
+            | "protected"
+            | "portable"
+            | "dev" => {},
+        _ => return None,
+    }
+    Some(Status(
+        seq: number(w[0])?,
+        state: clone(w[1]),
+        kind: clone(w[2]),
+        installed: parse_tag(w[3])?,
+        available: parse_tag(w[4])?,
+        done: number(w[5])?,
+        total: number(w[6])?,
+        reason: clone(w[7]),
+    ))
+}
+
+fn publish(channel_dir: Dir, status: Status) waits {
+    let _ = std.file.replace(channel_dir, "status", string.as_bytes(status_line(status)))
+}
+
+fn transition(mut s: Status, state: String, reason: String) {
+    s.state = clone(state)
+    s.reason = clone(reason)
+}
+
+fn hex_text(text: String, n: u64) -> bool {
+    if string.byte_len(text) != n {
+        return false
+    }
+    for b in string.as_bytes(text) {
+        if !(b >= b'0' && b <= b'9' || b >= b'a' && b <= b'f') {
+            return false
+        }
+    }
+    true
+}

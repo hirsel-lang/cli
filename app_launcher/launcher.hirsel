@@ -1,0 +1,598 @@
+pub type Runtime {
+    temporary: Dir,
+    clock: Clock,
+    random: Random,
+    net: Net,
+    tasks: Tasks,
+}
+
+fn token(random: Random) -> String {
+    let mut raw: Bytes = list.with_capacity(16)
+    host.random(random, mut raw)
+    std.hex.encode_slice(raw, 0, 16)
+}
+
+fn create_private(parent: Dir, name: String) -> Result[Dir, String] waits {
+    if !absent(parent, name) {
+        return Error("disk")
+    }
+    let mut tmp = string.with_capacity(128)
+    string.push(mut tmp, ".launcher-")
+    let _ = std.dir.create_temp(parent, mut tmp) ?=> |_| "disk"
+    if let Error(_) = std.dir.rename_component(parent, component(tmp), component(name)) {
+        std.dir.remove_all(parent, tmp) ?=> |_| "disk"
+        return Error("disk")
+    }
+    Ok(std.dir.narrow(parent, name) ?=> |_| "disk")
+}
+
+fn start(
+    host_exec: HostExec,
+    program: String,
+    cwd: String,
+    take argv: List[Bytes],
+) -> Result[Proc, ExecError] waits {
+    let command = HostCommand(
+        args: take argv,
+        inherit_env: true,
+        set: [],
+        remove: [],
+        cwd: clone(cwd),
+        stdin: Inherited,
+        stdout: Inherited,
+        stderr: Inherited,
+        foreground: false,
+    )
+    let Spawned(take child, _, _, _) = exec.host_path(host_exec, program, command)?
+    Ok(take child)
+}
+
+fn exit_code(status: Termination) -> u8 {
+    match status {
+        Exited(n) => n,
+        Signalled(n) => int.saturating_add(128u8, n),
+    }
+}
+
+fn wait_child(mut child: Proc) -> u8 waits {
+    match std.process.wait(mut child, Never) {
+        Ok(status) => exit_code(status),
+        Error(_) => 127,
+    }
+}
+
+fn passthrough(launch: scoped[view] fn(String) -> Result[Proc, ExecError] waits) -> u8 waits {
+    let Ok(mut child) = launch("") else {
+        return 127
+    }
+    wait_child(mut child)
+}
+
+fn unchanged(site: Site, signed: scoped[view] fn(String) -> bool waits) -> bool waits {
+    if site.config.layout.app != "" {
+        return signed(site.absolute)
+    }
+    let Ok(root) = std.dir.narrow(site.parent, site.name) else {
+        return false
+    }
+    let Some(sums) = small(root, "SHA256SUMS.txt", 1048576) else {
+        return false
+    }
+    matches_manifest(root, sums, "")
+}
+
+fn recheck(
+    site: Site,
+    signed: scoped[view] fn(String) -> bool waits,
+    install: Install,
+    work: String,
+    tag: String,
+) -> Result[(), String] waits {
+    if !same(site.parent, site.name, site.config.layout, install) {
+        return Error("changed")
+    }
+    if !staged_ok(site.parent, "\(work)/x", site.config, tag) {
+        return Error("layout")
+    }
+    if !unchanged(site, signed) {
+        return Error("modified")
+    }
+    Ok(())
+}
+
+type Session {
+    status: Status,
+    install: Install,
+    work: String,
+    armed: bool,
+    greeted: bool,
+    job: Option[Task[Status]],
+    progress: Option[Receiver[Progress]],
+    active: Option[std.file.Lock],
+}
+
+fn session(install: Install) -> Session {
+    Session(
+        status: Status(
+            seq: 0,
+            state: "idle",
+            kind: clone(install.kind),
+            installed: clone(install.tag),
+            available: "",
+            done: 0,
+            total: 0,
+            reason: "-",
+        ),
+        install: clone(install),
+        work: "",
+        armed: false,
+        greeted: false,
+        job: None,
+        progress: None,
+        active: None,
+    )
+}
+
+fn discard(site: Site, mut s: Session) waits {
+    if let Some(take job) = replace(mut s.job, None) {
+        let _ = std.task.cancel_join(take job)
+    }
+    s.progress = None
+    s.armed = false
+    if s.work != "" {
+        if let Error(_) = std.dir.remove_all(site.parent, s.work) {
+            transition(mut s.status, "failed", "disk")
+        }
+        s.work = ""
+    }
+    if let Some(take held) = replace(mut s.active, None) {
+        release_lock(take held)
+    }
+}
+
+fn schedule(
+    rt: Runtime,
+    site: Site,
+    origin: Origin,
+    channel_dir: Dir,
+    mut s: Session,
+    check_only: bool,
+) -> Result[(), String] waits {
+    let c = view site.config
+    let mut staging = channel_dir
+    if !check_only {
+        let work = "\(work_prefix(site))\(token(rt.random))"
+        let dir = create_private(site.parent, work)?
+        s.work = take work
+        let file = std.file.open(dir, "active", CreateNew) ?=> |_| "disk"
+        s.active = Some(std.file.try_lock(take file) ?=> |_| "disk")
+        std.file.replace(dir, "owner", string.as_bytes(s.work)) ?=> |_| "disk"
+        staging = std.dir.create_dir_all(dir, "x") ?=> |_| "disk"
+    }
+    let (progress, rx): (Sender[Progress], Receiver[Progress]) = channel.new(8)
+    let job = Job(
+        net: rt.net,
+        clock: rt.clock,
+        tasks: rt.tasks,
+        config: clone(c),
+        origin: clone(origin),
+        staging,
+        status: clone(s.status),
+        progress: take progress,
+    )
+    let budget = if check_only {
+        134217728u64
+    } else {
+        268435456 + 2 * c.max_archive + 3 * c.max_unpacked
+    }
+    let Ok(take handle) = task.try_spawn(rt.tasks, bytes budget, take job, execute) else {
+        return Error("system")
+    }
+    s.job = Some(take handle)
+    s.progress = Some(take rx)
+    Ok(())
+}
+
+fn poll(signed: scoped[view] fn(String) -> bool waits, site: Site, dir: Dir, mut s: Session) waits {
+    let Some(take handle) = replace(mut s.job, None) else {
+        return
+    }
+    let mut changed = false
+    if let Some(rx) = s.progress {
+        while let Ok(update) = channel.try_receive(rx) {
+            s.status.done = update.done
+            s.status.total = update.total
+            if update.verifying {
+                transition(mut s.status, "verifying", "-")
+            }
+            changed = true
+        }
+    }
+    if changed {
+        publish(dir, s.status)
+    }
+    match task.try_join(take handle) {
+        Error(take pending) => {
+            s.job = Some(take pending)
+        },
+        Ok(take outcome) => {
+            s.progress = None
+            let seq = s.status.seq
+            match outcome {
+                Error(_) => transition(mut s.status, "failed", "system"),
+                Ok(take answer) => {
+                    s.status = take answer
+                },
+            }
+            s.status.seq = seq
+            if s.status.state == "ready" {
+                if let Error(
+                    reason,
+                ) = recheck(site, signed, s.install, s.work, s.status.available) {
+                    transition(mut s.status, "failed", reason)
+                }
+            }
+            if s.status.state != "ready" {
+                discard(site, mut s)
+            }
+            publish(dir, s.status)
+        },
+    }
+}
+
+fn handle(rt: Runtime, site: Site, origin: Origin, dir: Dir, mut s: Session, r: Request) waits {
+    s.status.seq = r.seq
+    s.armed = false
+    let ready = s.status.state == "ready"
+    let busy = s.status.state == "downloading" || s.status.state == "verifying"
+    match r.verb {
+        "hello" => {
+            s.greeted = true
+        },
+        "restart" => {
+            s.armed = ready && s.work != "" && s.status.available == r.tag
+        },
+        "cancel" => if busy || ready {
+            discard(site, mut s)
+            s.status.done = 0
+            s.status.total = 0
+            transition(mut s.status, "available", "-")
+        },
+        _ => {
+            let checking = r.verb == "check"
+            if !checking && s.install.kind != "managed" {
+                transition(mut s.status, "failed", s.install.kind)
+            } else if !busy && !(ready && (checking || s.status.available == r.tag)) {
+                discard(site, mut s)
+                s.status.done = 0
+                s.status.total = 0
+                if checking {
+                    transition(mut s.status, "checking", "-")
+                } else {
+                    transition(mut s.status, "downloading", "-")
+                    s.status.available = clone(r.tag)
+                }
+                if let Error(reason) = schedule(rt, site, origin, dir, mut s, checking) {
+                    discard(site, mut s)
+                    transition(mut s.status, "failed", reason)
+                }
+            }
+        },
+    }
+    publish(dir, s.status)
+}
+
+fn receive_request(rt: Runtime, site: Site, origin: Origin, dir: Dir, mut s: Session) waits {
+    let Some(text) = small(dir, "request", 127) else {
+        return
+    }
+    let Some(request) = parse_request(text) else {
+        return
+    }
+    if request.seq > s.status.seq {
+        handle(rt, site, origin, dir, mut s, request)
+    }
+}
+
+type Pending = Settled | Watch(Swap, std.file.Lock) | Confirm(Swap)
+
+fn startup(site: Site) -> Pending waits {
+    if !site.expected {
+        return Settled
+    }
+    if absent(site.parent, journal(site)) {
+        collect_staging(site)
+        return Settled
+    }
+    let Ok(take held) = lock_install(site) else {
+        if let Some(take swap) = read_swap(site) {
+            if dir_id(site.parent, site.name) == swap.new_id {
+                return Confirm(take swap)
+            }
+        }
+        return Settled
+    }
+    if let Ok(Some(take swap)) = recover(site) {
+        return Watch(take swap, take held)
+    }
+    release_lock(take held)
+    Settled
+}
+
+fn settle(site: Site, take pending: Pending, greeted: bool) -> Result[bool, String] waits {
+    match take pending {
+        Settled => Ok(false),
+        Confirm(swap) => {
+            if greeted {
+                confirm(site, swap)?
+            }
+            Ok(false)
+        },
+        Watch(swap, take held) => {
+            let keep = greeted || confirmed(site, swap)
+            if keep {
+                commit_swap(site, swap)?
+            } else {
+                restore(site, swap, "handoff")?
+            }
+            release_lock(take held)
+            Ok(!keep)
+        },
+    }
+}
+
+fn restart(
+    signed: scoped[view] fn(String) -> bool waits,
+    site: Site,
+    mut s: Session,
+) -> Result[Pending, String] waits {
+    let held = lock_install(site)?
+    let target = clone(s.status.available)
+    let result = if !same(site.parent, site.name, site.config.layout, s.install) {
+        Error("changed")
+    } else if !unchanged(site, signed) {
+        Error("modified")
+    } else {
+        begin_swap(site, s.install, s.work, target)
+    }
+    match result {
+        Ok(take swap) => {
+            s.work = ""
+            Ok(Watch(take swap, take held))
+        },
+        Error(reason) => {
+            note(site, reason, s.install.tag, target)
+            if let Some(swap) = read_swap(site) {
+                if swap.work == s.work {
+                    s.work = ""
+                    if let Some(pending) = recover(site)? {
+                        restore(site, pending, "swap")?
+                    }
+                }
+            }
+            release_lock(take held)
+            Ok(Settled)
+        },
+    }
+}
+
+fn supervise(
+    signed: scoped[view] fn(String) -> bool waits,
+    rt: Runtime,
+    site: Site,
+    origin: Origin,
+    dir: Dir,
+    mut s: Session,
+    mut pending: Pending,
+    mut child: Proc,
+) -> u8 waits {
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(rt.clock), site.config.hello_ms)
+    loop {
+        poll(signed, site, dir, mut s)
+        receive_request(rt, site, origin, dir, mut s)
+        let watching = match pending {
+            Settled => false,
+            _ => true
+        }
+        if watching && s.greeted {
+            if let Error(reason) = settle(site, replace(mut pending, Settled), true) {
+                transition(mut s.status, "failed", reason)
+                publish(dir, s.status)
+            }
+        } else if watching {
+            if let Watch(swap, _) = pending {
+                if confirmed(site, swap) {
+                    s.greeted = true
+                    continue
+                }
+            }
+            if host.mono_ns(rt.clock) >= deadline {
+                let _ = std.process.kill(mut child)
+                return wait_child(mut child)
+            }
+        }
+        let until = std.clock.deadline_after_ms(host.mono_ns(rt.clock), 50)
+        match std.process.wait(mut child, At(rt.clock, until)) {
+            Error(TimedOut) => {},
+            Error(_) => return 127,
+            Ok(status) => {
+                receive_request(rt, site, origin, dir, mut s)
+                return exit_code(status)
+            },
+        }
+    }
+}
+
+fn handoff(
+    site: Site,
+    clk: Clock,
+    take pending: Pending,
+    replacement: scoped[view] fn() -> Result[Proc, ExecError] waits,
+) -> Result[Option[u8], String] waits {
+    let Watch(take swap, take held) = take pending else {
+        return Ok(None)
+    }
+    let Ok(mut child) = replacement() else {
+        let _ = settle(site, Watch(take swap, take held), false)?
+        return Ok(None)
+    }
+    let deadline = std.clock.deadline_after_ms(
+        host.mono_ns(clk),
+        int.saturating_add(site.config.hello_ms, 1000),
+    )
+    let mut exited: Option[u8] = None
+    loop {
+        if confirmed(site, swap) {
+            break
+        }
+        let now = host.mono_ns(clk)
+        if now >= deadline {
+            let _ = std.process.kill(mut child)
+            exited = Some(wait_child(mut child))
+            break
+        }
+        let until = std.clock.deadline_after_ms(now, 50)
+        match std.process.wait(mut child, At(clk, until)) {
+            Error(TimedOut) => {},
+            Error(_) => {
+                let _ = std.process.kill(mut child)
+                exited = Some(wait_child(mut child))
+                break
+            },
+            Ok(status) => {
+                exited = Some(exit_code(status))
+                break
+            },
+        }
+    }
+    if settle(site, Watch(take swap, take held), false)? {
+        return Ok(None)
+    }
+    if let Some(code) = exited {
+        return Ok(Some(code))
+    }
+    Ok(Some(wait_child(mut child)))
+}
+
+fn run_site(
+    rt: Runtime,
+    site: Site,
+    argv: List[String],
+    origin: Origin,
+    replacement: scoped[view] fn() -> Result[Proc, ExecError] waits,
+    launch: scoped[view] fn(String) -> Result[Proc, ExecError] waits,
+    signed: scoped[view] fn(String) -> bool waits,
+) -> u8 waits {
+    if !interactive(argv) {
+        return passthrough(launch)
+    }
+    let mut pending = startup(site)
+    loop {
+        let id = token(rt.random)
+        let channel_name = "\(site.config.prefix)-update-\(id)"
+        let Ok(dir) = create_private(rt.temporary, channel_name) else {
+            let _ = settle(site, take pending, false)
+            return passthrough(launch)
+        }
+        let install = classify(site.parent, site.name, site.config.layout, site.expected)
+        let mut s = session(install)
+        if site.expected {
+            take_note(site, mut s.status)
+        }
+        publish(dir, s.status)
+        let code = if let Ok(mut child) = launch(id) {
+            supervise(signed, rt, site, origin, dir, mut s, mut pending, mut child)
+        } else {
+            127u8
+        }
+        if let Error(_) = std.dir.remove_all(rt.temporary, channel_name) {
+            if s.armed {
+                note(site, "disk", s.install.tag, s.status.available)
+            }
+            s.armed = false
+        }
+        let Ok(again) = settle(site, take pending, s.greeted) else {
+            return 127
+        }
+        if again {
+            discard(site, mut s)
+            pending = Settled
+            continue
+        }
+        if !s.armed {
+            discard(site, mut s)
+            return code
+        }
+        match restart(signed, site, mut s) {
+            Ok(take next) => {
+                discard(site, mut s)
+                match handoff(site, rt.clock, take next, replacement) {
+                    Ok(Some(code)) => return code,
+                    Ok(None) => {
+                        pending = Settled
+                    },
+                    Error(_) => return 127,
+                }
+            },
+            Error(reason) => {
+                note(site, reason, s.install.tag, s.status.available)
+                pending = Settled
+            },
+        }
+        discard(site, mut s)
+    }
+}
+
+pub fn run(
+    host_exec: HostExec,
+    rt: Runtime,
+    c: AppConfig,
+    parent: Dir,
+    name: String,
+    home: String,
+    data: String,
+    argv: List[String],
+) -> u8 waits {
+    if !valid_config(c) || !std.path.is_name(name) {
+        return 127
+    }
+    let Ok(path) = std.dir.root(parent) else {
+        return 127
+    }
+    let root = "\(path)/\(name)"
+    let expected = managed_path(c, root, home, data)
+    let site = Site(parent, name: clone(name), absolute: take root, config: clone(c), expected)
+    let p = paths(c.layout, site.absolute)
+    run_site(
+        rt,
+        site,
+        argv,
+        Production,
+        scoped fn() -> Result[Proc, ExecError] waits {
+            let mut original: List[Bytes] = list.new()
+            for arg in argv {
+                if c.layout.app == "" || !string.starts_with(arg, "-psn_") {
+                    list.push(mut original, clone(string.as_bytes(arg)))
+                }
+            }
+            start(host_exec, "\(site.absolute)/\(c.layout.launcher)", p.cwd, take original)
+        },
+        scoped fn(id: String) -> Result[Proc, ExecError] waits {
+            start(host_exec, p.runtime, p.cwd, arguments(c.layout, p.image, argv, id))
+        },
+        scoped fn(path: String) -> bool waits {
+            let Ok(
+                mut child,
+            ) = start(
+                host_exec,
+                "/usr/bin/codesign",
+                "",
+                [b"--verify", b"--deep", b"--strict", clone(string.as_bytes(path))],
+            ) else {
+                return false
+            }
+            wait_child(mut child) == 0
+        },
+    )
+
+}

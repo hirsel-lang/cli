@@ -1,0 +1,418 @@
+fn fixture_config() -> AppConfig {
+    let mut c = config(
+        "demo",
+        "https://example.test/releases",
+        "demo-linux",
+        linux("demo-client", "demo-game"),
+    )
+    c.max_archive = 2097152
+    c.max_unpacked = 4194304
+    c.hello_ms = 100
+    take c
+}
+
+fn fixture_site(d: Dir) -> Site {
+    Site(parent: d, name: "demo", absolute: "/opt/demo", config: fixture_config(), expected: true)
+}
+
+fn scratch(root: Dir) -> (Dir, String) waits {
+    let mut name = string.with_capacity(128)
+    string.push(mut name, ".launcher-test-")
+    let d = result.unwrap(std.dir.create_temp(root, mut name))
+    (d, take name)
+}
+
+@test
+fn install_kinds_and_lock(root: Dir, random: Random) -> Result[(), String] waits {
+    let (parent, name) = scratch(root)
+    let site = fixture_site(parent)
+    let app = result.unwrap(std.dir.create_dir_all(parent, "demo"))
+    let layout = linux("demo-client", "demo-game")
+    assert(classify(parent, "demo", layout, true).kind == "dev")
+    result.unwrap(std.file.write(app, "VERSION", b"v0.6.0\n"))
+    assert(classify(parent, "demo", layout, false).kind == "portable")
+    assert(classify(host.read_only(parent), "demo", layout, true).kind == "protected")
+    assert(classify(parent, "demo", layout, true).kind == "managed")
+    let held = lock_install(site)?
+    if let Ok(_) = lock_install(site) {
+        return Error("second updater obtained the lock")
+    }
+    release_lock(take held)
+    release_lock(lock_install(site)?)
+    let id = token(random)
+    assert(hex_text(id, 32))
+    let _ = create_private(parent, id)?
+    assert(dir_id(parent, id) > 0)
+    result.unwrap(std.dir.remove_all(root, name))
+    Ok(())
+}
+
+fn disk(tasks: Tasks, clk: Clock) -> (Dir, Task[std.sim.fs.Fs]) {
+    result
+        .unwrap(std.sim.fs.mount_with_rights(
+        tasks,
+        clk,
+        std.sim.fs.new(),
+        [
+            host.ReadLinkData,
+            host.CreateLink,
+            host.ClassifyExecutable,
+            host.CreateExecutable,
+            host.SetMode,
+            host.ReadPosixMetadata,
+            host.ReadEffectiveUid,
+        ],
+        1048576,
+        bytes 134217728,
+    ))
+}
+
+fn fixture_files(tag: String) -> List[(String, Bytes)] {
+    let mut files: List[
+        (String, Bytes),
+    ] = [
+        ("VERSION", string.into_bytes("\(tag)\n")),
+        ("demo-client", b"launcher"),
+        ("libexec/hirsel", b"runtime"),
+        ("libexec/demo-game", b"image"),
+    ]
+    let mut sums = string.new()
+    for (name, data) in files {
+        let hash = std.sha256.hex(data)
+        string.push(mut sums, "\(hash)  \(name)\n")
+    }
+    list.push(mut files, ("SHA256SUMS.txt", string.into_bytes(take sums)))
+    take files
+}
+
+fn fixture_bundle(d: Dir, path: String, tag: String) -> Dir waits {
+    let root = result.unwrap(std.dir.create_dir_all(d, path))
+    for (file, data) in fixture_files(tag) {
+        let mut f = result.unwrap(create_entry(root, file, Regular, 493, b""))
+        result.unwrap(chunk(mut f, data))
+        result.unwrap(finish_file(mut f))
+    }
+    root
+}
+
+const WORK: String = ".demo-update.0123456789abcdef0123456789abcdef"
+
+@test
+fn exact_manifest_and_staged_layout(tasks: Tasks, clk: Clock) -> Result[(), String] waits {
+    let (parent, server) = disk(tasks, clk)
+    let site = fixture_site(parent)
+    let app = fixture_bundle(parent, staged_path(site, WORK), "v0.7.0")
+    let sums = option.unwrap(small(app, "SHA256SUMS.txt", 1048576))
+    assert(matches_manifest(app, sums, ""))
+    assert(staged_ok(parent, "\(WORK)/x", site.config, "v0.7.0"))
+    assert(!staged_ok(parent, "\(WORK)/x", site.config, "v0.8.0"))
+    result.unwrap(std.file.write(app, "user.txt", b"mine"))
+    assert(!matches_manifest(app, sums, ""))
+    result.unwrap(std.file.remove(app, "user.txt"))
+    result.unwrap(std.file.write(app, "libexec/demo-game", b"changed"))
+    assert(!matches_manifest(app, sums, ""))
+    result.unwrap(std.file.remove(app, "libexec/demo-game"))
+    assert(!matches_manifest(app, sums, ""))
+    result.unwrap(std.dir.create_link(parent, component("alias"), b"demo"))
+    assert(classify(parent, "alias", site.config.layout, true).kind == "protected")
+    let _ = std.task.cancel_join(take server)
+    Ok(())
+}
+
+@test
+fn recover_each_rename_boundary(root: Dir) -> Result[(), String] waits {
+    for step in 0u64 .. 5 {
+        let (d, tmp) = scratch(root)
+        let site = fixture_site(d)
+        let staged = staged_path(site, WORK)
+        let _ = result.unwrap(std.dir.create_dir_all(d, staged))
+        let _ = result.unwrap(std.dir.create_dir_all(d, site.name))
+        let swap = Swap(
+            work: WORK,
+            previous: "v0.6.0",
+            target: "v0.7.0",
+            old_id: dir_id(d, site.name),
+            new_id: dir_id(d, staged),
+        )
+        save_swap(site, swap)?
+        if step >= 1 {
+            move_dir(d, site.name, "\(WORK).old")?
+        }
+        if step >= 2 {
+            move_dir(d, staged, site.name)?
+        }
+        if step == 3 {
+            confirm(site, swap)?
+        }
+        if step == 4 {
+            move_dir(d, site.name, staged)?
+        }
+        let pending = recover(site)?
+        if step == 2 {
+            let Some(watch) = pending else {
+                return Error("pending install was committed without hello")
+            }
+            restore(site, watch, "handoff")?
+        } else {
+            assert(option.is_none(pending))
+        }
+        assert(
+            dir_id(d, site.name)
+                == if step == 3 {
+                    swap.new_id
+                } else {
+                    swap.old_id
+                },
+        )
+        assert(absent(d, journal(site)) && absent(d, WORK) && absent(d, "\(WORK).old"))
+        let mut s = session(Install(kind: "managed", tag: "v0.6.0", inode: swap.old_id))
+        take_note(site, mut s.status)
+        if step == 3 {
+            assert(s.status.state == "idle")
+        } else {
+            assert(
+                s.status.reason
+                    == if step == 2 {
+                        "handoff"
+                    } else {
+                        "stopped"
+                    },
+            )
+        }
+        assert(absent(d, ".demo-update.outcome"))
+        result.unwrap(std.dir.remove_all(root, tmp))
+    }
+    Ok(())
+}
+
+@test
+fn recovery_never_removes_an_unrelated_tree(root: Dir) -> Result[(), String] waits {
+    let (d, tmp) = scratch(root)
+    let site = fixture_site(d)
+    let _ = result.unwrap(std.dir.create_dir_all(d, "demo"))
+    let _ = result.unwrap(std.dir.create_dir_all(d, "\(WORK).old"))
+    let _ = result.unwrap(std.dir.create_dir_all(d, WORK))
+    result.unwrap(std.file.write(d, "demo/user", b"mine"))
+    result.unwrap(std.file.write(d, "\(WORK).old/user", b"theirs"))
+    save_swap(site, Swap(work: WORK, previous: "v0.6.0", target: "v0.7.0", old_id: 1, new_id: 2))?
+    if let Ok(_) = recover(site) {
+        return Error("stale journal")
+    }
+    result.unwrap(std.file.write(d, journal(site), b".demo-update.../demo v0.6.0 v0.7.0 1 2\n"))
+    if let Ok(_) = recover(site) {
+        return Error("unsafe journal")
+    }
+    assert(
+        small(d, "demo/user", 16) == Some("mine")
+            && small(d, "\(WORK).old/user", 16) == Some("theirs"),
+    )
+    result.unwrap(std.dir.remove_all(root, tmp))
+    Ok(())
+}
+
+fn serve_mock(take server: std.sim.exec.Server) -> u64 waits {
+    std.sim.exec.serve(take server).kills
+}
+
+fn handoff_case(
+    tasks: Tasks,
+    clk: Clock,
+    n: Net,
+    behavior: std.sim.exec.Behavior,
+    greeting: bool,
+    want: u8,
+) -> Result[(), String] waits {
+    let (parent, server) = disk(tasks, clk)
+    let site = fixture_site(parent)
+    let _ = fixture_bundle(parent, "demo", "v0.6.0")
+    let _ = fixture_bundle(parent, staged_path(site, WORK), "v0.7.0")
+    let dir = result.unwrap(std.dir.create_dir_all(parent, "channel"))
+    let installed = classify(parent, "demo", site.config.layout, true)
+    let held = lock_install(site)?
+    let swap = begin_swap(site, installed, WORK, "v0.7.0")?
+    release_lock(take held)
+    let mut pending = startup(site)
+    let Watch(_, _) = pending else {
+        return Error("did not watch pending swap")
+    }
+    let mut s = session(classify(parent, "demo", site.config.layout, true))
+    let rt = Runtime(temporary: parent, tasks, net: n, clock: clk, random: provide.random(100))
+    if greeting {
+        result.unwrap(std.file.replace(dir, "request", b"1 hello\n"))
+    }
+    let (e, port) = provide.exec(bytes 8192)
+    let program = std.sim.exec.Program(name: "app", exit: clone(behavior), stdout: b"", stderr: b"")
+    let mock = task.spawn(
+        tasks,
+        bytes 1048576,
+        std.sim.exec.Server(program: take program, time: clk, port: take port),
+        serve_mock,
+    )
+    let launch = Launch(
+        program: "app",
+        args: arguments(
+            site.config.layout,
+            "image",
+            ["one", "two words"],
+            "0123456789abcdef0123456789abcdef",
+        ),
+        env: [],
+        dir: "cwd",
+        path: "",
+        io: Streams(stdin: Discard, stdout: Discard, stderr: Discard),
+    )
+    let Spawned(mut child, _, _, _) = result.unwrap(std.process.spawn(e, launch))
+    let code = supervise(unsigned, rt, site, Production, dir, mut s, mut pending, mut child)
+    assert(code == want)
+    let again = settle(site, take pending, s.greeted)?
+    assert(again != greeting)
+    assert(absent(parent, journal(site)) && absent(parent, WORK) && absent(parent, "\(WORK).old"))
+    if greeting {
+        assert(dir_id(parent, "demo") == swap.new_id && version(parent, "demo/VERSION") == "v0.7.0")
+    } else {
+        assert(
+            dir_id(parent, "demo") == installed.inode
+                && version(parent, "demo/VERSION") == "v0.6.0",
+        )
+        let mut old = session(installed)
+        take_note(site, mut old.status)
+        assert(status_line(old.status) == "0 failed managed v0.6.0 v0.7.0 0 0 handoff\n")
+    }
+    let _ = std.task.cancel_join(take mock)
+    let _ = std.task.cancel_join(take server)
+    Ok(())
+}
+
+@test
+fn child_greeting_crash_and_timeout(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] waits {
+    handoff_case(tasks, clk, n, Immediate(17), true, 17)?
+    handoff_case(tasks, clk, n, Immediate(1), false, 1)?
+    handoff_case(tasks, clk, n, IgnoreTerm, false, 137)
+}
+
+@test
+fn abandoned_and_active_staging(root: Dir) -> Result[(), String] waits {
+    let (parent, name) = scratch(root)
+    let site = fixture_site(parent)
+    let dir = create_private(parent, WORK)?
+    let file = result.unwrap(std.file.open(dir, "active", CreateNew))
+    let held = result.unwrap(std.file.try_lock(take file))
+    result.unwrap(std.file.replace(dir, "owner", string.as_bytes(WORK)))
+    let unknown = ".demo-update.11111111111111111111111111111111"
+    let _ = create_private(parent, unknown)?
+    collect_staging(site)
+    assert(!absent(parent, WORK))
+    release_lock(take held)
+    collect_staging(site)
+    assert(absent(parent, WORK) && !absent(parent, unknown))
+    result.unwrap(std.dir.remove_all(root, name))
+    Ok(())
+}
+
+@test
+fn cancel_and_late_install_edits(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] waits {
+    let (parent, server) = disk(tasks, clk)
+    let site = fixture_site(parent)
+    let app = fixture_bundle(parent, "demo", "v0.6.0")
+    let dir = result.unwrap(std.dir.create_dir_all(parent, "channel"))
+    let installed = classify(parent, "demo", site.config.layout, true)
+    let rt = Runtime(temporary: parent, tasks, net: n, clock: clk, random: provide.random(100))
+    for edit in ["cancel", "modified", "layout", "changed"] {
+        let staged = fixture_bundle(parent, staged_path(site, WORK), "v0.7.0")
+        let mut s = session(installed)
+        s.work = WORK
+        s.status.state = "ready"
+        s.status.available = "v0.7.0"
+        command(rt, site, dir, mut s, 0, "4 restart v0.7.0")
+        assert(s.armed)
+        match edit {
+            "cancel" => {
+                command(rt, site, dir, mut s, 0, "5 cancel")
+                assert(!s.armed && s.status.state == "available" && absent(parent, WORK))
+                continue
+            },
+            "modified" => result.unwrap(std.file.write(app, "notes", b"mine")),
+            "layout" => result.unwrap(std.file.remove(staged, "demo-client")),
+            _ => result.unwrap(std.file.write(app, "VERSION", b"v0.8.0")),
+        }
+        let Settled = restart(unsigned, site, mut s)? else {
+            return Error("unexpected swap")
+        }
+        discard(site, mut s)
+        assert(dir_id(parent, site.name) == installed.inode && absent(parent, journal(site)))
+        take_note(site, mut s.status)
+        assert(s.status.reason == edit)
+        if edit == "modified" {
+            assert(small(app, "notes", 8) == Some("mine"))
+            result.unwrap(std.file.remove(app, "notes"))
+        }
+    }
+    let _ = std.task.cancel_join(take server)
+    Ok(())
+}
+
+@test
+fn active_owner_receives_only_a_hello(tasks: Tasks, clk: Clock) -> Result[(), String] waits {
+    let (parent, server) = disk(tasks, clk)
+    let site = fixture_site(parent)
+    let _ = fixture_bundle(parent, "demo", "v0.6.0")
+    let _ = fixture_bundle(parent, staged_path(site, WORK), "v0.7.0")
+    let held = lock_install(site)?
+    let installed = classify(parent, "demo", site.config.layout, true)
+    let swap = begin_swap(site, installed, WORK, "v0.7.0")?
+    let pending = startup(site)
+    let Confirm(_) = pending else {
+        return Error("lock owner lost")
+    }
+    assert(!confirmed(site, swap))
+    assert(!settle(site, take pending, true)?)
+    assert(confirmed(site, swap) && !absent(parent, "\(WORK).old"))
+    assert(!settle(site, Watch(take swap, take held), false)?)
+    assert(absent(parent, "\(WORK).old") && absent(parent, journal(site)))
+    let _ = std.task.cancel_join(take server)
+    Ok(())
+}
+
+@test
+fn path_link_and_expansion_limits(tasks: Tasks, clk: Clock) -> Result[(), String] waits {
+    for name in [
+        b"../outside",
+        b"/root",
+        b"app/../../target",
+        b"app/./..",
+        b"C:/absolute",
+        b"app\\outside",
+    ] {
+        if let Ok(_) = entry_path(name) {
+            return Error("accepted escaping path")
+        }
+    }
+    let (parent, server) = disk(tasks, clk)
+    let _ = result.unwrap(create_entry(parent, "inside", Regular, 493, b""))
+    let _ = result.unwrap(create_entry(parent, "alias", SymbolicLink, 0, b"inside"))
+    assert(entry_hash(parent, "alias", Symlink) == Some(std.sha256.hex(b"inside")))
+    if let Ok(_) = create_entry(parent, "escape", SymbolicLink, 0, b"../outside") {
+        return Error("accepted escaping link")
+    }
+    let c = fixture_config()
+    let encoded = compressed(c, "v0.7.0", false)
+    let mut limits = caps(c)
+    let data = result.unwrap(unpack_tar(c, encoded))
+    limits.entries = 2
+    let Error(CountLimit) = extract_tar(parent, data, limits) else {
+        return Error("entry bomb")
+    }
+    limits.entries = 64
+    limits.total_bytes = 100
+    let Error(TotalLimit) = extract_tar(parent, data, limits) else {
+        return Error("size bomb")
+    }
+    assert(absent(parent, c.bundle))
+    let mut tiny = clone(c)
+    tiny.max_unpacked = 128
+    if let Ok(_) = unpack_tar(tiny, encoded) {
+        return Error("inflate bomb")
+    }
+    let _ = std.task.cancel_join(take server)
+    Ok(())
+}

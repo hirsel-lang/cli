@@ -1,76 +1,79 @@
-pkg_v1.Package(
-    name: "hirsel.ai/cli",
-    version: "2.0.0",
-    min_hirsel: "0.5.1",
-    description: Some("Command-line parsing, help, tables and Bash completion."),
-    topics: Some(["cli", "terminal", "args", "tui", "completion"]),
-    charge: ChargeV1,
-    sources: [
-        ("spec.hirsel", "cli"),
-        ("scan.hirsel", "cli"),
-        ("matches.hirsel", "cli"),
-        ("report.hirsel", "cli"),
-        ("help.hirsel", "cli"),
-        ("color.hirsel", "cli"),
-        ("complete.hirsel", "cli"),
-        ("table.hirsel", "cli"),
-        ("diagnostics.hirsel", "cli"),
-        ("plain.hirsel", "cli"),
-        ("config.hirsel", "config"),
-        ("envelope.hirsel", "envelope"),
-    ],
-    dependencies: [
-        (
-            "markdown",
-            Published(
-                package: "hirsel.ai/markdown",
-                major: 1,
-                root: "sha256:9257faca8c4b1d3c4d263c03e98e06cc3bf54367689c6d03df75dfa6c4297573",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/markdown",
-                    rev: "5aef19a693a280056c8e17172f5fe528a50e4897",
-                ),
-                authority: [],
-            ),
-        ),
-        (
-            "term",
-            Published(
-                package: "hirsel.ai/term",
-                major: 1,
-                root: "sha256:76540d956ea0d98b6df91835cd578f666f255973b50e2a4189787b98d4dbe437",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/term",
-                    rev: "4d92ef41a9ef60be69740ba12c6bf4849aeb83a4",
-                ),
-                authority: [],
-            ),
-        ),
-        ("std", Toolchain(package: "std", major: 1, authority: [])),
-        (
-            "strsim",
-            Published(
-                package: "hirsel.ai/strsim",
-                major: 1,
-                root: "sha256:d25a994142c53662335d5ea8d151aff5163528e0e7812e4be9436e92c585ce4b",
-                locator: Git(
-                    url: "https://github.com/hirsel-lang/strsim",
-                    rev: "813c073d4a5104b56bef67947cf25339ee380213",
-                ),
-                authority: [],
-            ),
-        ),
-    ],
-    tests: Some(Tests(
+pkg_v1.Workspace(
+    members: ["app_launcher"],
+    root_package: Some(Package(
+        name: "hirsel.ai/cli",
+        version: "2.0.0",
+        min_hirsel: "0.5.1",
+        description: Some("Command-line parsing, help, tables and Bash completion."),
+        topics: Some(["cli", "terminal", "args", "tui", "completion"]),
+        charge: ChargeV1,
         sources: [
-            ("tests/parse.hirsel", "cli"),
-            ("tests/output.hirsel", "cli"),
-            ("tests/terminal.hirsel", "cli"),
-            ("tests/config.hirsel", "config"),
-            ("tests/envelope.hirsel", "envelope"),
+            ("spec.hirsel", "cli"),
+            ("scan.hirsel", "cli"),
+            ("matches.hirsel", "cli"),
+            ("report.hirsel", "cli"),
+            ("help.hirsel", "cli"),
+            ("color.hirsel", "cli"),
+            ("complete.hirsel", "cli"),
+            ("table.hirsel", "cli"),
+            ("diagnostics.hirsel", "cli"),
+            ("plain.hirsel", "cli"),
+            ("config.hirsel", "config"),
+            ("envelope.hirsel", "envelope"),
         ],
-        root_limit: Some(67108864),
-        grants: [Tasks],
-        runs: [],
+        dependencies: [
+            (
+                "markdown",
+                Published(
+                    package: "hirsel.ai/markdown",
+                    major: 1,
+                    root: "sha256:9257faca8c4b1d3c4d263c03e98e06cc3bf54367689c6d03df75dfa6c4297573",
+                    locator: Git(
+                        url: "https://github.com/hirsel-lang/markdown",
+                        rev: "5aef19a693a280056c8e17172f5fe528a50e4897",
+                    ),
+                    authority: [],
+                ),
+            ),
+            (
+                "term",
+                Published(
+                    package: "hirsel.ai/term",
+                    major: 1,
+                    root: "sha256:76540d956ea0d98b6df91835cd578f666f255973b50e2a4189787b98d4dbe437",
+                    locator: Git(
+                        url: "https://github.com/hirsel-lang/term",
+                        rev: "4d92ef41a9ef60be69740ba12c6bf4849aeb83a4",
+                    ),
+                    authority: [],
+                ),
+            ),
+            ("std", Toolchain(package: "std", major: 1, authority: [])),
+            (
+                "strsim",
+                Published(
+                    package: "hirsel.ai/strsim",
+                    major: 1,
+                    root: "sha256:d25a994142c53662335d5ea8d151aff5163528e0e7812e4be9436e92c585ce4b",
+                    locator: Git(
+                        url: "https://github.com/hirsel-lang/strsim",
+                        rev: "813c073d4a5104b56bef67947cf25339ee380213",
+                    ),
+                    authority: [],
+                ),
+            ),
+        ],
+        tests: Some(Tests(
+            sources: [
+                ("tests/parse.hirsel", "cli"),
+                ("tests/output.hirsel", "cli"),
+                ("tests/terminal.hirsel", "cli"),
+                ("tests/config.hirsel", "config"),
+                ("tests/envelope.hirsel", "envelope"),
+            ],
+            root_limit: Some(67108864),
+            grants: [Tasks],
+            runs: [],
+        )),
     )),
 )
