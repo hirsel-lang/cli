@@ -364,13 +364,12 @@ fn cancel_and_late_install_edits(tasks: Tasks, clk: Clock, n: Net) -> Result[(),
             "layout" => result.unwrap(std.file.remove(staged, "demo-client")),
             _ => result.unwrap(std.file.write(app, "VERSION", b"v0.8.0")),
         }
-        let Settled = restart(unsigned, site, mut s)? else {
+        let Error(reason) = restart(unsigned, site, mut s) else {
             return Error("unexpected swap")
         }
         discard(site, mut s)
         assert(dir_id(parent, site.name) == installed.inode && absent(parent, journal(site)))
-        take_note(site, mut s.status)
-        assert(s.status.reason == edit)
+        assert(reason == edit)
         if edit == "modified" {
             assert(small(app, "notes", 8) == Some("mine"))
             result.unwrap(std.file.remove(app, "notes"))

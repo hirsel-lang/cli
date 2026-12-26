@@ -81,17 +81,16 @@ fn unchanged(site: Site, signed: scoped[view] fn(String) -> bool waits) -> bool 
     matches_manifest(root, sums, "")
 }
 
-fn recheck(
+fn check_install(
     site: Site,
     signed: scoped[view] fn(String) -> bool waits,
     install: Install,
-    work: String,
-    tag: String,
 ) -> Result[(), String] waits {
     if !same(site.parent, site.name, site.config.layout, install) {
         return Error("changed")
     }
-    if !staged_ok(site.parent, "\(work)/x", site.config, tag) {
+    let root = std.dir.narrow(site.parent, site.name) ?=> |_| "layout"
+    if !complete(root, site.config.layout, install.tag) {
         return Error("layout")
     }
     if !unchanged(site, signed) {
@@ -226,9 +225,7 @@ fn poll(signed: scoped[view] fn(String) -> bool waits, site: Site, dir: Dir, mut
             }
             s.status.seq = seq
             if s.status.state == "ready" {
-                if let Error(
-                    reason,
-                ) = recheck(site, signed, s.install, s.work, s.status.available) {
+                if let Error(reason) = check_install(site, signed, s.install) {
                     transition(mut s.status, "failed", reason)
                 }
             }
@@ -348,12 +345,9 @@ fn restart(
 ) -> Result[Pending, String] waits {
     let held = lock_install(site)?
     let target = clone(s.status.available)
-    let result = if !same(site.parent, site.name, site.config.layout, s.install) {
-        Error("changed")
-    } else if !unchanged(site, signed) {
-        Error("modified")
-    } else {
-        begin_swap(site, s.install, s.work, target)
+    let result = match check_install(site, signed, s.install) {
+        Error(reason) => Error(clone(reason)),
+        Ok(()) => begin_swap(site, s.install, s.work, target),
     }
     match result {
         Ok(take swap) => {
@@ -361,7 +355,6 @@ fn restart(
             Ok(Watch(take swap, take held))
         },
         Error(reason) => {
-            note(site, reason, s.install.tag, target)
             if let Some(swap) = read_swap(site) {
                 if swap.work == s.work {
                     s.work = ""
@@ -371,7 +364,7 @@ fn restart(
                 }
             }
             release_lock(take held)
-            Ok(Settled)
+            Error(clone(reason))
         },
     }
 }
@@ -569,22 +562,15 @@ fn install_name(parent: Dir, layout: BundleLayout) -> Option[String] waits {
     Some(clone(name))
 }
 
-pub fn run(
-    host_exec: HostExec,
-    rt: Runtime,
-    c: AppConfig,
-    parent: Dir,
-    vars: Env,
-    argv: List[String],
-) -> u8 waits {
+fn locate(c: AppConfig, parent: Dir, vars: Env) -> Result[Site, String] waits {
     let Some(name) = install_name(parent, c.layout) else {
-        return 127
+        return Error("layout")
     }
     if !valid_config(c) {
-        return 127
+        return Error("layout")
     }
     let Ok(path) = std.dir.root(parent) else {
-        return 127
+        return Error("layout")
     }
     let root = if path == "/" {
         "/\(name)"
@@ -592,38 +578,167 @@ pub fn run(
         "\(path)/\(name)"
     }
     let expected = managed_path(c, root, variable(vars, "HOME"), variable(vars, "XDG_DATA_HOME"))
-    let site = Site(parent, name: clone(name), absolute: take root, config: clone(c), expected)
-    let p = paths(c.layout, site.absolute)
-    run_site(
+    Ok(Site(parent, name: clone(name), absolute: take root, config: clone(c), expected))
+}
+
+fn verify_signature(host_exec: HostExec, path: String) -> bool waits {
+    let Ok(
+        mut child,
+    ) = start(
+        host_exec,
+        "/usr/bin/codesign",
+        "",
+        [b"--verify", b"--deep", b"--strict", clone(string.as_bytes(path))],
+    ) else {
+        return false
+    }
+    wait_child(mut child) == 0
+}
+
+fn update_session(
+    rt: Runtime,
+    site: Site,
+    origin: Origin,
+    signed: scoped[view] fn(String) -> bool waits,
+    mut s: Session,
+) -> Result[String, String] waits {
+    if s.install.kind != "managed" {
+        return Error(clone(s.install.kind))
+    }
+    check_install(site, signed, s.install)?
+    transition(mut s.status, "downloading", "-")
+    schedule(rt, site, origin, rt.temporary, mut s, false)?
+    let Some(take job) = replace(mut s.job, None) else {
+        return Error("system")
+    }
+    if let Some(rx) = s.progress {
+        while let Ok(_) = channel.receive(rx) {}
+    }
+    s.status = task.join(take job) ?=> |_| "system"
+    if s.status.state == "current" {
+        return Ok(clone(s.install.tag))
+    }
+    if s.status.state != "ready" {
+        return Error(clone(s.status.reason))
+    }
+    let Watch(swap, take held) = restart(signed, site, mut s)? else {
+        return Error("swap")
+    }
+    let result = commit_swap(site, swap)
+    release_lock(take held)
+    result?
+    Ok(clone(swap.target))
+}
+
+fn update_site(
+    rt: Runtime,
+    site: Site,
+    origin: Origin,
+    signed: scoped[view] fn(String) -> bool waits,
+) -> Result[String, String] waits {
+    if site.expected {
+        let held = lock_install(site)?
+        if let Some(pending) = recover(site)? {
+            restore(site, pending, "stopped")?
+        }
+        collect_staging(site)
+        release_lock(take held)
+    }
+    let mut s = session(classify(site.parent, site.name, site.config.layout, site.expected))
+    let result = update_session(rt, site, origin, signed, mut s)
+    discard(site, mut s)
+    if s.status.reason == "disk" {
+        return Error("disk")
+    }
+    take result
+}
+
+pub fn update(
+    host_exec: HostExec,
+    rt: Runtime,
+    c: AppConfig,
+    parent: Dir,
+    vars: Env,
+) -> Result[String, String] waits {
+    let site = locate(c, parent, vars)?
+    update_site(
         rt,
         site,
-        argv,
         Production,
-        scoped fn() -> Result[Proc, ExecError] waits {
-            let mut original: List[Bytes] = list.new()
-            for arg in argv {
-                if c.layout.app == "" || !string.starts_with(arg, "-psn_") {
-                    list.push(mut original, clone(string.as_bytes(arg)))
-                }
-            }
-            start(host_exec, "\(site.absolute)/\(c.layout.launcher)", p.cwd, take original)
-        },
-        scoped fn(id: String) -> Result[Proc, ExecError] waits {
-            start(host_exec, p.program, p.cwd, arguments(c.layout, p.image, argv, id))
-        },
         scoped fn(path: String) -> bool waits {
-            let Ok(
-                mut child,
-            ) = start(
-                host_exec,
-                "/usr/bin/codesign",
-                "",
-                [b"--verify", b"--deep", b"--strict", clone(string.as_bytes(path))],
-            ) else {
-                return false
-            }
-            wait_child(mut child) == 0
+            verify_signature(host_exec, path)
         },
     )
+}
 
+fn dispatch(
+    argv: List[String],
+    err: Stderr,
+    upgrade: scoped[view] fn() -> Result[String, String] waits,
+    launch: scoped[view] fn() -> u8 waits,
+) -> u8 waits {
+    for arg in argv {
+        if arg == "--update" {
+            if list.len(argv) != 1 {
+                let _ = stderr.write(err, "--update must be used alone\n")
+                return 2
+            }
+            match upgrade() {
+                Ok(tag) => {
+                    let _ = stderr.write(err, "Installed \(tag)\n")
+                    return 0
+                },
+                Error(reason) => {
+                    let _ = stderr.write(err, "Update failed: \(reason)\n")
+                    return 1
+                },
+            }
+        }
+    }
+    launch()
+}
+
+pub fn run(
+    host_exec: HostExec,
+    rt: Runtime,
+    c: AppConfig,
+    parent: Dir,
+    vars: Env,
+    argv: List[String],
+    err: Stderr,
+) -> u8 waits {
+    dispatch(
+        argv,
+        err,
+        scoped fn() -> Result[String, String] waits {
+            update(host_exec, rt, c, parent, vars)
+        },
+        scoped fn() -> u8 waits {
+            let Ok(site) = locate(c, parent, vars) else {
+                return 127
+            }
+            let p = paths(c.layout, site.absolute)
+            run_site(
+                rt,
+                site,
+                argv,
+                Production,
+                scoped fn() -> Result[Proc, ExecError] waits {
+                    let mut original: List[Bytes] = list.new()
+                    for arg in argv {
+                        if c.layout.app == "" || !string.starts_with(arg, "-psn_") {
+                            list.push(mut original, clone(string.as_bytes(arg)))
+                        }
+                    }
+                    start(host_exec, "\(site.absolute)/\(c.layout.launcher)", p.cwd, take original)
+                },
+                scoped fn(id: String) -> Result[Proc, ExecError] waits {
+                    start(host_exec, p.program, p.cwd, arguments(c.layout, p.image, argv, id))
+                },
+                scoped fn(path: String) -> bool waits {
+                    verify_signature(host_exec, path)
+                },
+            )
+        },
+    )
 }

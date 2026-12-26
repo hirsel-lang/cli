@@ -104,7 +104,8 @@ pub fn paths(layout: BundleLayout, root: String) -> Paths {
 
 pub fn interactive(argv: List[String]) -> bool {
     for arg in argv {
-        if arg == "--help"
+        if arg == "--update"
+            || arg == "--help"
             || arg == "--headless"
             || arg == "--update-channel"
             || string.starts_with(arg, "--capture") {
@@ -383,9 +384,14 @@ fn complete(root: Dir, layout: BundleLayout, tag: String) -> bool waits {
         }
     }
     let Ok(
-        _,
+        mut image,
     ) = std.dir.open_regular_at(root, string.as_bytes("\(layout.libexec)/\(layout.image)")) else {
         return false
+    }
+    if direct_image(layout) {
+        let Ok(true) = std.dir.classify_executable(mut image) else {
+            return false
+        }
     }
     true
 }

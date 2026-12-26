@@ -8,7 +8,7 @@ restart and confirm startup.
 ## Build the launcher
 
 Bind this package as `up` with
-`authority: [Dir, Env, Clock, Tasks, Random, Net, Secret, HostExec]`. The HTTP
+`authority: [Dir, Env, Clock, Tasks, Random, Net, Secret, HostExec, Stderr]`. The HTTP
 client uses Secret internally. Build a standalone executable with
 `--grant Exec=host`. HostExec lets the launcher start programs as the current
 OS user. No token, GitHub API access or external Exec policy file is needed.
@@ -19,7 +19,7 @@ installation, renaming its outer directory or adding a symlink on PATH.
 ```hirsel
 pub fn main(
     h: HostExec, c: Clock, tasks: Tasks, random: Random,
-    parent: Dir, tmp: Dir, vars: Env, a: Args, n: Net,
+    parent: Dir, tmp: Dir, vars: Env, a: Args, n: Net, err: Stderr,
 ) -> Result[(), Exit] waits {
     let rt = up.launcher.Runtime(temporary: tmp, clock: c, random, net: n, tasks)
     let releases = "https://github.com/example/demo/releases"
@@ -38,7 +38,7 @@ pub fn main(
     for i in 0u64 .. args.len(a) {
         list.push(mut argv, string.from(option.unwrap(args.get(a, i))))
     }
-    let code = up.launcher.run(h, rt, cfg, parent, vars, argv)
+    let code = up.launcher.run(h, rt, cfg, parent, vars, argv, err)
     if code == 0 { Ok(()) } else { Error(Exit(status: code)) }
 }
 ```
@@ -50,7 +50,7 @@ host and its asset redirects. Every production request requires HTTPS.
 
 ```text
 grants: Some([
-    HostExec, Clock, Tasks, Random,
+    HostExec, Clock, Tasks, Random, Stderr,
     InstalledDirView(
         up: 1,
         read_only: false,
@@ -91,6 +91,21 @@ resident memory. Set `asset` on a mutable AppConfig to select a different
 filename ending in `.tar.gz`, `.tar.zst` or `.zip`. Set `hello_ms` to change the
 60 second startup timeout.
 
+## Terminal updates
+
+Run the installed launcher with `--update` alone. It never starts the
+application. It prints the resulting installed tag to stderr and exits 0
+after a successful update or when no newer version exists. A refused update
+prints the reason to stderr and exits 1. Extra arguments yield exit 2.
+
+Use `up.launcher.update(h, rt, cfg, parent, vars)` for the same operation
+without terminal output. It returns `Result[String, String]` with the
+installed tag or the failure reason. Both modes use the interactive
+launcher's release lookup, download, SHA-256 verification, staging checks,
+install lock and journaled exchange. The terminal commits the verified
+exchange immediately. On entry it recovers a confirmed swap or rolls back
+an interrupted, unconfirmed swap before checking for updates.
+
 ## Bundle contract
 
 | Layout | Install name | Runtime and image | Working directory |
@@ -129,11 +144,18 @@ SHA256SUMS.txt must name the exact platform archive once. The archive's
 top directory is `config.bundle`. Include a second SHA256SUMS.txt there,
 covering every installed file except the manifest itself. For macOS, prefix
 installed names with `Demo.app/`. Store VERSION in the working directory.
-Both launcher and runtime must be executable. Use POSIX ustar/PAX, ordinary
-GNU tar entries or ZIP. The extractor limits paths, link targets, duplicate
+Both launcher and runtime must be executable. Use POSIX ustar/PAX, GNU tar
+including LongLink path records or ZIP. The extractor limits paths, link targets, duplicate
 names, depth, expansion and entry count. For a relative symbolic link the
 manifest hashes its target text. Linux checks the installed tree against
 its manifest. macOS checks the installed signature with /usr/bin/codesign.
+
+For offline checks, call `up.launcher.validate_bundle(empty, cfg, tag, data)`
+after verifying the archive digest. Pass the archive bytes and a fresh,
+empty writable directory with the same file rights as the install parent.
+This returns `Result[(), String]` and applies the updater's extraction,
+executable, version and manifest checks. It leaves the staging directory
+for the caller to inspect and remove, including after a failure.
 
 ## Application protocol
 

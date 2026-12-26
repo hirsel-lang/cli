@@ -4,17 +4,50 @@ fn unsigned(path: String) -> bool {
 
 fn compressed(c: AppConfig, tag: String, unsafe_name: bool) -> Bytes waits {
     let mut files = fixture_files(tag)
+    let _ = list.pop(mut files)
+    let mac = c.layout.app != ""
+    if mac {
+        files = [
+            ("Demo.app/Contents/Resources/VERSION", string.into_bytes("\(tag)\n")),
+            ("Demo.app/Contents/MacOS/Demo", b"launcher"),
+            ("Demo.app/Contents/MacOS/libexec/hirsel", b"runtime"),
+            ("Demo.app/Contents/MacOS/libexec/demo-game", b"image"),
+            ("Demo.app/Contents/Info.plist", b"info"),
+            ("Demo.app/Contents/_CodeSignature/CodeResources", b"signature"),
+            (
+                "Demo.app/Contents/Resources/notices/licenses/vendor/h2/laws/hpack_test_case/LICENSE-hpack-test-case",
+                b"notice",
+            ),
+            ("demo-client", b"wrapper"),
+            ("demo-server", b"server"),
+        ]
+    }
+    let long = "libexec/notices/licenses/vendor/h2/laws/hpack_test_case/LICENSE-hpack-test-case"
+    let gnu = !mac && string.ends_with(c.asset, ".tar.gz")
     let mut raw: Bytes = list.with_capacity(98304)
     host.random(provide.random(975), mut raw)
+    list.push(
+        mut files,
+        (
+            if mac {
+                "Demo.app/Contents/Resources/assets/data"
+            } else {
+                "assets/data"
+            },
+            take raw,
+        ),
+    )
     let mut sums = string.new()
     for (name, data) in files {
-        if name != "SHA256SUMS.txt" {
-            string.push(mut sums, "\(std.sha256.hex(data))  \(name)\n")
-        }
+        string.push(mut sums, "\(std.sha256.hex(data))  \(name)\n")
     }
-    string.push(mut sums, "\(std.sha256.hex(raw))  assets/data\n")
-    let _ = list.pop(mut files)
-    list.push(mut files, ("assets/data", take raw))
+    if gnu {
+        let path = "\(c.bundle)/\(long)"
+        let data = b"notice"
+        string.push(mut sums, "\(std.sha256.hex(data))  \(long)\n")
+        list.push(mut files, ("zz-LongLink", string.into_bytes("\(path)\u{0}")))
+        list.push(mut files, ("zz-truncated", clone(data)))
+    }
     list.push(mut files, ("SHA256SUMS.txt", string.into_bytes(take sums)))
     let mut out: Bytes = list.new()
     if string.ends_with(c.asset, ".zip") {
@@ -58,7 +91,9 @@ fn compressed(c: AppConfig, tag: String, unsafe_name: bool) -> Bytes waits {
             list.len(data),
             archive.tar.Time(seconds: 0, nanos: 0),
         )
-        if name == "demo-client" || name == "libexec/hirsel" {
+        if name == "demo-client"
+            || name == "libexec/hirsel"
+            || string.starts_with(name, "Demo.app/Contents/MacOS/") {
             member.mode = 493
         }
         list.push(mut members, take member)
@@ -77,14 +112,23 @@ fn compressed(c: AppConfig, tag: String, unsafe_name: bool) -> Bytes waits {
             Ok(())
         },
     ))
-    if unsafe_name {
-        list.copy_from_slice(mut data, 0, b"../")
-    }
-    if unsafe_name || string.ends_with(c.asset, ".tar.gz") {
+    if gnu {
         let mut pos = 0u64
         while pos + 512 <= list.len(data) && data[pos] != 0 {
             let length = result.unwrap(read_octal(list.slice(data, pos + 124, pos + 136)))
             list.copy_from_slice(mut data, pos + 257, b"ustar  \x00")
+            let marker_name = "\(c.bundle)/zz-LongLink"
+            let marker = string.as_bytes(marker_name)
+            if list.slice(data, pos, pos + list.len(marker)) == marker {
+                for j in 0u64 .. 100 {
+                    data[pos + j] = 0
+                }
+                list.copy_from_slice(mut data, pos, b"././@LongLink")
+                data[pos + 156] = b'L'
+                if unsafe_name {
+                    list.copy_from_slice(mut data, pos + 512, b"../")
+                }
+            }
             let mut checksum = list.sum_bytes(list.slice(data, pos, pos + 148))
                 + 256
                 + list.sum_bytes(list.slice(data, pos + 156, pos + 512))
@@ -94,6 +138,8 @@ fn compressed(c: AppConfig, tag: String, unsafe_name: bool) -> Bytes waits {
             }
             pos += 512 + (length + 511) / 512 * 512
         }
+    }
+    if string.ends_with(c.asset, ".tar.gz") {
         std.flate.encode(mut out, Gzip, data, option.unwrap(std.flate.checked_level(1)))
     } else {
         std.zstd.encode(mut out, data, option.unwrap(std.zstd.checked_level(1)))
@@ -177,7 +223,7 @@ fn serve_release(take fixture: Fixture) waits {
     if fault == "check" {
         return
     }
-    let hash = if fault == "checksum" {
+    let hash = if fault == "checksum" || fault == "bad-sha" {
         std.sha256.hex(b"elsewhere")
     } else {
         std.sha256.hex(payload)
@@ -197,7 +243,7 @@ fn serve_release(take fixture: Fixture) waits {
         clk, "/releases/download/v0.7.0/\(asset)",
         "200 OK",
         payload,
-        if fault == "length" {
+        if fault == "length" || fault == "terminal" || fault == "bad-sha" {
             None
         } else {
             Some(dir)
@@ -313,11 +359,10 @@ fn release_case(
         assert(s.armed)
         command(rt, site, dir, mut s, 0, "4 cancel")
         assert(s.armed)
-        let Settled = restart(unsigned, site, mut s)? else {
+        let Error(reason) = restart(unsigned, site, mut s) else {
             return Error("the simulated filesystem cannot exchange directories")
         }
-        take_note(site, mut s.status)
-        assert(s.status.reason == "swap")
+        assert(reason == "swap")
         assert(version(parent, "demo/VERSION") == "v0.6.0")
         assert(absent(parent, journal(site)))
     } else {
@@ -398,5 +443,106 @@ fn confirmed_live_handoff(root: Dir, tasks: Tasks, clk: Clock) -> Result[(), Str
     let _ = std.task.cancel_join(take mock)
     assert(version(parent, "demo/VERSION") == "v0.7.0")
     result.unwrap(std.dir.remove_all(root, tmp))
+    Ok(())
+}
+
+fn capture_line(take port: Served[StreamOp]) -> Bytes waits {
+    let mut served = take port
+    let Some(take call) = provide.next(mut served) else {
+        fail("missing terminal result")
+    }
+    let Write(len: n) = provide.stream_op(call)
+    let mut payload: Bytes = list.with_capacity(n)
+    provide.payload(call, 0, mut payload)
+    let _ = result.unwrap(provide.reply(mut served, take call, provide.stream_reply(Done)))
+    take payload
+}
+
+@test
+fn terminal_exchange_and_no_launch(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] waits {
+    let (parent, disk_server) = disk(tasks, clk)
+    let mut site = fixture_site(parent)
+    site.config.bundle = "examplex-linux-x86_64"
+    site.config.asset = "\(site.config.bundle).tar.gz"
+    let _ = fixture_bundle(parent, "demo", "v0.6.0")
+    let rt = Runtime(temporary: parent, tasks, net: n, clock: clk, random: provide.random(100))
+    let held = lock_install(site)?
+    assert(update_site(rt, site, Loopback(0), unsigned) == Error("changed"))
+    release_lock(take held)
+    for fault in ["bad-sha", "terminal", "check"] {
+        let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
+        let server = task.spawn(
+            tasks,
+            bytes 4194304,
+            Fixture(
+                listener: take listener,
+                clk,
+                dir: parent,
+                port: addr.port,
+                asset: clone(site.config.asset),
+                payload: compressed(site.config, "v0.7.0", false),
+                fault: clone(fault),
+            ),
+            serve_release,
+        )
+        let (err, port) = provide.stderr(bytes 4096, None)
+        let capture = task.spawn(tasks, bytes 16384, take port, capture_line)
+        let code = dispatch(
+            ["--update"],
+            err,
+            scoped fn() -> Result[String, String] waits {
+                update_site(rt, site, Loopback(addr.port), unsigned)
+            },
+            scoped fn() -> u8 waits {
+                fail("update launched the application")
+            },
+        )
+        let text = result.unwrap(string.from_utf8(result.unwrap(task.join(take capture))))
+        result.unwrap(task.join(take server))
+        if fault == "bad-sha" {
+            assert(code == 1 && text == "Update failed: checksum\n")
+            assert(version(parent, "demo/VERSION") == "v0.6.0")
+        } else if fault == "terminal" {
+            assert(code == 1 && text == "Update failed: swap\n")
+            assert(version(parent, "demo/VERSION") == "v0.6.0")
+            result.unwrap(std.dir.remove_all(parent, "demo"))
+            let _ = fixture_bundle(parent, "demo", "v0.7.0")
+        } else {
+            assert(code == 0 && text == "Installed v0.7.0\n")
+            assert(version(parent, "demo/VERSION") == "v0.7.0")
+        }
+        assert(absent(parent, journal(site)))
+    }
+    result.unwrap(std.file.remove(parent, "demo/libexec/hirsel"))
+    assert(update_site(rt, site, Loopback(0), unsigned) == Error("layout"))
+    let _ = std.task.cancel_join(take disk_server)
+    Ok(())
+}
+
+@test
+fn platform_release_layouts(tasks: Tasks, clk: Clock) -> Result[(), String] waits {
+    for mac in [false, true] {
+        let (parent, disk_server) = disk(tasks, clk)
+        let mut c = fixture_config()
+        if mac {
+            c.bundle = "examplex-macos-arm64"
+            c.layout = macos("Demo.app", "Demo", "demo-game")
+            c.layout.standalone_image = true
+        } else {
+            c.bundle = "examplex-linux-x86_64"
+        }
+        c.asset = "\(c.bundle).tar.gz"
+        let payload = compressed(c, "v0.11.0-alpha", false)
+        validate_bundle(parent, c, "v0.11.0-alpha", payload)?
+        assert(!bundle_ok(parent, c, "v0.10.0-alpha"))
+        let path = "\(tree_path(c))/\(c.layout.libexec)/\(c.layout.image)"
+        result.unwrap(std.file.remove(parent, path))
+        assert(!bundle_ok(parent, c, "v0.11.0-alpha"))
+        if mac {
+            result.unwrap(std.file.write(parent, path, b"image"))
+            assert(!bundle_ok(parent, c, "v0.11.0-alpha"))
+        }
+        let _ = std.task.cancel_join(take disk_server)
+    }
     Ok(())
 }

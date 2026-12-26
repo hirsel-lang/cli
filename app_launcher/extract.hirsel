@@ -23,38 +23,97 @@ fn read_octal(data: Bytes) -> Result[u64, archive.limits.Error] {
     Ok(n)
 }
 
-// GNU tar's ordinary entries use the old magic. Check each original header
-// before converting it. Never guess where a header lies in a PAX stream.
-fn gnu_headers(mut data: Bytes) -> Result[(), archive.limits.Error] {
+fn tar_number(mut data: Bytes, end: u64, width: u64, value: u64) {
+    let mut rest = value
+    for i in 0u64 .. width {
+        data[end - 1 - i] = 48 + int.narrow(rest & 7)
+        rest >>= 3
+    }
+    data[end] = 0
+}
+
+fn header_sum(data: Bytes, at: u64) -> u64 {
+    list.sum_bytes(list.slice(data, at, at + 148))
+        + 256
+        + list.sum_bytes(list.slice(data, at + 156, at + 512))
+}
+
+fn pax_path(name: Bytes) -> Result[Bytes, archive.limits.Error] {
+    let Some(path) = string.view_utf8(name) else {
+        return Error(UnsafePath)
+    }
+    archive.limits.path(name, 32)?
+    let body = " path=\(path)\n"
+    let mut n = string.byte_len(body) + 1
+    loop {
+        let record = "\(n)\(body)"
+        if string.byte_len(record) == n {
+            return Ok(string.into_bytes(take record))
+        }
+        n = string.byte_len(record)
+    }
+}
+
+// Convert GNU LongLink names to local PAX paths so preflight and extraction
+// both see the full name. Never infer header offsets from a PAX stream.
+fn gnu_headers(mut data: Bytes, limit: u64) -> Result[(), archive.limits.Error] {
     let size = list.len(data)
     if size < 512 || list.slice(data, 257, 265) != b"ustar  \x00" {
         return Ok(())
     }
     let mut at = 0u64
+    let mut start = 0u64
+    let mut expanded: Bytes = list.new()
     while at + 512 <= size {
         if data[at] == 0 {
             break
         }
         if list.slice(data, at + 257, at + 265) != b"ustar  \x00"
-            || list.sum_bytes(list.slice(data, at + 345, at + 512)) != 0 {
+            || list.sum_bytes(list.slice(data, at + 345, at + 512)) != 0
+            || data[at + 156] == b'x'
+            || data[at + 156] == b'g' {
             return Error(Unsupported)
         }
-        let sum = list.sum_bytes(list.slice(data, at, at + 148))
-            + 256
-            + list.sum_bytes(list.slice(data, at + 156, at + 512))
-        if read_octal(list.slice(data, at + 148, at + 156))? != sum {
+        if read_octal(list.slice(data, at + 148, at + 156))? != header_sum(data, at) {
             return Error(Checksum)
         }
         let n = read_octal(list.slice(data, at + 124, at + 136))?
-        list.copy_from_slice(mut data, at + 257, b"ustar\x0000")
-        let mut updated = sum + 32
-        for i in 0u64 .. 6 {
-            data[at + 153 - i] = 48 + int.narrow(updated & 7)
-            updated >>= 3
+        let body = at + 512
+        let next = body + ((n + 511) / 512) * 512
+        if next > size {
+            return Error(Truncated)
         }
-        data[at + 154] = 0
+        list.copy_from_slice(mut data, at + 257, b"ustar\x0000")
+        if data[at + 156] == b'L' {
+            if n < 2 || n > 4096 || list.sum_bytes(list.slice(data, body + n - 1, next)) != 0 {
+                return Error(Invalid)
+            }
+            let record = pax_path(list.slice(data, body, body + n - 1))?
+            data[at + 156] = b'x'
+            tar_number(mut data, at + 135, 11, list.len(record))
+            if list.len(record) > next - body {
+                if size + list.len(expanded) - start + 512 > limit {
+                    return Error(InputLimit)
+                }
+                tar_number(mut data, at + 154, 6, header_sum(data, at))
+                data[at + 155] = 32
+                list.append(mut expanded, list.slice(data, start, body))
+                list.append(mut expanded, record)
+                while list.len(expanded) % 512 != 0 {
+                    list.push(mut expanded, 0)
+                }
+                start = next
+            } else {
+                list.copy_from_slice(mut data, body, record)
+            }
+        }
+        tar_number(mut data, at + 154, 6, header_sum(data, at))
         data[at + 155] = 32
-        at += 512 + ((n + 511) / 512) * 512
+        at = next
+    }
+    if start != 0 {
+        list.append(mut expanded, list.slice(data, start, size))
+        data = take expanded
     }
     Ok(())
 }
@@ -69,7 +128,7 @@ fn unpack_tar(c: AppConfig, input: Bytes) -> Result[Bytes, archive.limits.Error]
     } else {
         return Error(Unsupported)
     }
-    gnu_headers(mut data)?
+    gnu_headers(mut data, limit)?
     Ok(take data)
 }
 
@@ -270,6 +329,31 @@ fn staged_ok(parent: Dir, work: String, c: AppConfig, tag: String) -> bool waits
     let Ok(d) = std.dir.narrow(parent, work) else {
         return false
     }
+    bundle_ok(d, c, tag)
+}
+
+pub fn validate_bundle(
+    empty: Dir,
+    config: AppConfig,
+    tag: String,
+    data: Bytes,
+) -> Result[(), String] waits {
+    if !valid_config(config) || !valid_tag(tag) {
+        return Error("layout")
+    }
+    let mut entries: List[std.dir.Entry] = list.new()
+    std.dir.list(empty, mut entries, None) ?=> |_| "disk"
+    if list.len(entries) != 0 {
+        return Error("layout")
+    }
+    extract(empty, data, config) ?=> |_| "extract"
+    if !bundle_ok(empty, config, tag) {
+        return Error("layout")
+    }
+    Ok(())
+}
+
+fn bundle_ok(d: Dir, c: AppConfig, tag: String) -> bool waits {
     let Ok(bundle) = std.dir.narrow(d, c.bundle) else {
         return false
     }

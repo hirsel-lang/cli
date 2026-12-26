@@ -218,7 +218,7 @@ fn release(job: Job, mut s: Status) -> Result[(), String] waits {
     let client = std.http_client.handle(pool)
     let tag = latest(client, job.clock, base)?
     let check_only = s.state == "checking"
-    let changed = !check_only && s.available != tag
+    let changed = !check_only && s.available != "" && s.available != tag
     s.available = clone(tag)
     let comparison = compare_tags(tag, s.installed)
     let newer = s.installed == "" || comparison == Some(Greater)
@@ -251,7 +251,7 @@ fn release(job: Job, mut s: Status) -> Result[(), String] waits {
     if expected != digest {
         return Error("checksum")
     }
-    extract(job.staging, payload, c) ?=> |_| "extract"
+    validate_bundle(job.staging, c, tag, payload)?
     transition(mut s, "ready", "-")
     Ok(())
 }
