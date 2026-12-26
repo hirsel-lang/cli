@@ -132,26 +132,42 @@ fn packaged_paths_and_arguments() -> Result[(), String] {
     let mac = macos("Demo.app", "Demo", "demo-game")
     let a = paths(flat, "/data/demo")
     let b = paths(mac, "/Applications/Demo.app")
-    assert(a.runtime == "/data/demo/libexec/hirsel" && a.cwd == "/data/demo")
+    assert(
+        a.program == a.runtime && a.runtime == "/data/demo/libexec/hirsel" && a.cwd == "/data/demo",
+    )
     assert(a.image == "/data/demo/libexec/demo-game")
-    assert(b.runtime == "/Applications/Demo.app/Contents/MacOS/libexec/hirsel")
+    assert(
+        b.program == b.runtime
+            && b.runtime == "/Applications/Demo.app/Contents/MacOS/libexec/hirsel",
+    )
     assert(b.image == "/Applications/Demo.app/Contents/MacOS/libexec/demo-game")
     assert(b.cwd == "/Applications/Demo.app/Contents/Resources")
     let argv: List[String] = ["-psn_0_2", "--solo", "two words"]
-    let id = "0123456789abcdef0123456789abcdef"
-    assert(
-        arguments(mac, "image", argv, id)
-            == [
-                b"launcher",
-                b"run",
-                b"image",
-                b"--",
-                b"--solo",
-                b"two words",
-                b"--update-channel",
-                b"0123456789abcdef0123456789abcdef",
-            ],
-    )
+    let mut direct = macos("Demo.app", "Demo", "Demo Client")
+    let service = clone(direct)
+    direct.standalone_image = true
+    let root = "/Users/Test User/Applications/My Demo.app"
+    let args: List[String] = ["-psn_0_2", "--solo", "two words", "", "-psn_7", "--", "-psn"]
+    for channel in ["", "0123456789abcdef0123456789abcdef"] {
+        let mut forwarded: List[Bytes] = [b"--solo", b"two words", b"", b"--", b"-psn"]
+        if channel != "" {
+            list.push(mut forwarded, b"--update-channel")
+            list.push(mut forwarded, b"0123456789abcdef0123456789abcdef")
+        }
+        let image = b"/Users/Test User/Applications/My Demo.app/Contents/MacOS/libexec/Demo Client"
+        let mut wrapped: List[Bytes] = [b"launcher", b"run", take image, b"--"]
+        for arg in forwarded {
+            list.push(mut wrapped, clone(arg))
+        }
+        let runtime = paths(service, root)
+        let standalone = paths(direct, root)
+        assert(runtime.program == "\(root)/Contents/MacOS/libexec/hirsel")
+        assert(standalone.program == "\(root)/Contents/MacOS/libexec/Demo Client")
+        assert(standalone.image == runtime.image && standalone.runtime == runtime.runtime)
+        assert(runtime.cwd == "\(root)/Contents/Resources" && standalone.cwd == runtime.cwd)
+        assert(arguments(service, runtime.image, args, channel) == wrapped)
+        assert(arguments(direct, standalone.image, args, channel) == forwarded)
+    }
     assert(
         arguments(flat, "img", argv, "")
             == [b"launcher", b"run", b"img", b"--", b"-psn_0_2", b"--solo", b"two words"],

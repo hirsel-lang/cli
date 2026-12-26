@@ -609,7 +609,7 @@ pub fn run(
             start(host_exec, "\(site.absolute)/\(c.layout.launcher)", p.cwd, take original)
         },
         scoped fn(id: String) -> Result[Proc, ExecError] waits {
-            start(host_exec, p.runtime, p.cwd, arguments(c.layout, p.image, argv, id))
+            start(host_exec, p.program, p.cwd, arguments(c.layout, p.image, argv, id))
         },
         scoped fn(path: String) -> bool waits {
             let Ok(

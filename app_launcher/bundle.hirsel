@@ -5,6 +5,7 @@ pub type BundleLayout: send {
     version: String,
     resources: String,
     app: String,
+    standalone_image: bool,
 }
 
 pub fn linux(launcher: String, image: String) -> BundleLayout {
@@ -15,6 +16,7 @@ pub fn linux(launcher: String, image: String) -> BundleLayout {
         version: "VERSION",
         resources: "",
         app: "",
+        standalone_image: false,
     )
 }
 
@@ -26,6 +28,7 @@ pub fn macos(app: String, launcher: String, image: String) -> BundleLayout {
         version: "Contents/Resources/VERSION",
         resources: "Contents/Resources",
         app: clone(app),
+        standalone_image: false,
     )
 }
 
@@ -72,9 +75,14 @@ fn valid_config(c: AppConfig) -> bool {
 }
 
 pub type Paths {
+    program: String,
     runtime: String,
     image: String,
     cwd: String,
+}
+
+fn direct_image(layout: BundleLayout) -> bool {
+    layout.app != "" && layout.standalone_image
 }
 
 pub fn paths(layout: BundleLayout, root: String) -> Paths {
@@ -84,7 +92,14 @@ pub fn paths(layout: BundleLayout, root: String) -> Paths {
     } else {
         "\(root)/\(layout.resources)"
     }
-    Paths(runtime: "\(lib)/hirsel", image: "\(lib)/\(layout.image)", cwd: take cwd)
+    let runtime = "\(lib)/hirsel"
+    let image = "\(lib)/\(layout.image)"
+    let program = if direct_image(layout) {
+        clone(image)
+    } else {
+        clone(runtime)
+    }
+    Paths(program: take program, runtime: take runtime, image: take image, cwd: take cwd)
 }
 
 pub fn interactive(argv: List[String]) -> bool {
@@ -105,7 +120,11 @@ pub fn arguments(
     argv: List[String],
     token: String,
 ) -> List[Bytes] {
-    let mut out: List[Bytes] = [b"launcher", b"run", clone(string.as_bytes(image)), b"--"]
+    let mut out: List[Bytes] = if direct_image(layout) {
+        list.new()
+    } else {
+        [b"launcher", b"run", clone(string.as_bytes(image)), b"--"]
+    }
     for arg in argv {
         if layout.app == "" || !string.starts_with(arg, "-psn_") {
             list.push(mut out, clone(string.as_bytes(arg)))

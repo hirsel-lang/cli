@@ -98,7 +98,22 @@ filename ending in `.tar.gz`, `.tar.zst` or `.zip`. Set `hello_ms` to change the
 | `linux("demo-client", "demo-game")` | demo | libexec/hirsel and libexec/demo-game | install root |
 | `macos("Demo.app", "Demo", "demo-game")` | Demo.app | Contents/MacOS/libexec/hirsel and Contents/MacOS/libexec/demo-game | Contents/Resources |
 
-The runtime receives `launcher run <absolute-image> -- <arguments...>`.
+By default the packaged runtime provides services and receives
+`launcher run <absolute-image> -- <arguments...>`. For a macOS image built
+as a standalone executable with its own grants, opt in before calling `config`.
+
+```hirsel
+let mut layout = up.launcher.macos("Demo.app", "Demo", "demo-game")
+layout.standalone_image = true
+let cfg = up.launcher.config("demo", releases, "demo-macos-arm64", layout)
+```
+
+In this mode HostExec starts the absolute image directly in `Contents/Resources`
+with only the forwarded arguments and, for supervised launches, the update
+channel. Keep the executable runtime in the archive for staging and mark
+the image executable too. Both modes use the same signature checks, update
+protocol and restart handling. Linux always uses the runtime.
+
 Finder's `-psn_*` arguments are removed on macOS. Help, headless, capture
 and already channelled launches bypass the updater. `run` returns the child
 exit code, 128 plus the signal, or 127 for launch failure.

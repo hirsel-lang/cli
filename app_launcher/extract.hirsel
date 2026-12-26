@@ -79,7 +79,7 @@ fn u16_number(data: Bytes, at: u64) -> u64 {
 }
 
 // The ZIP event API omits Unix modes. Match attributes only by the validated
-// central name. DOS and mode-less writers get the two known entry points.
+// central name. DOS and mode-less writers get the known entry points.
 fn zip_modes(data: Bytes) -> Map[Bytes, u16] {
     let mut modes: Map[Bytes, u16] = map.new()
     let size = list.len(data)
@@ -222,7 +222,11 @@ fn extract_zip(root: Dir, data: Bytes, c: AppConfig) -> Result[(), archive.limit
                         let mode: u16 = match map.get(modes, m.name) {
                             Some(bits) => bits,
                             None => if path == "\(tree)/\(c.layout.launcher)"
-                                || path == "\(tree)/\(c.layout.libexec)/hirsel" {
+                                || path == "\(tree)/\(c.layout.libexec)/hirsel"
+                                || (
+                                    direct_image(c.layout)
+                                        && path == "\(tree)/\(c.layout.libexec)/\(c.layout.image)"
+                                ) {
                                 493
                             } else {
                                 420
