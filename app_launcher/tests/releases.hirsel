@@ -108,6 +108,7 @@ fn serve_one(
     status: String,
     body_data: Bytes,
     progress_dir: Option[Dir],
+    advertised: Option[u64],
 ) waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clk), 15000)
     let until = At(clk, deadline)
@@ -123,7 +124,11 @@ fn serve_one(
             break
         }
     }
-    let head = "HTTP/1.1 \(status)\r\nContent-Length: \(list.len(body_data))\r\nConnection: close\r\n\r\n"
+    let length = match advertised {
+        Some(n) => n,
+        None => list.len(body_data),
+    }
+    let head = "HTTP/1.1 \(status)\r\nContent-Length: \(length)\r\nConnection: close\r\n\r\n"
     if let Some(dir) = progress_dir {
         result
             .unwrap(std.net.send_all(
@@ -168,7 +173,7 @@ type Fixture: send {
 fn serve_release(take fixture: Fixture) waits {
     let Fixture(listener: mut listener, clk, dir, port, asset, payload, fault) = take fixture
     let redirect = "302 Found\r\nLocation: http://127.0.0.1:\(port)/releases/tag/v0.7.0"
-    serve_one(mut listener, clk, "/releases/latest", redirect, b"", None)
+    serve_one(mut listener, clk, "/releases/latest", redirect, b"", None, None)
     if fault == "check" {
         return
     }
@@ -185,8 +190,24 @@ fn serve_release(take fixture: Fixture) waits {
         "200 OK",
         string.as_bytes(sums),
         None,
+        None,
     )
-    serve_one(mut listener, clk, "/releases/download/v0.7.0/\(asset)", "200 OK", payload, Some(dir))
+    serve_one(
+        mut listener,
+        clk, "/releases/download/v0.7.0/\(asset)",
+        "200 OK",
+        payload,
+        if fault == "length" {
+            None
+        } else {
+            Some(dir)
+        },
+        if fault == "length" {
+            Some(1500000)
+        } else {
+            None
+        },
+    )
 }
 
 fn command(rt: Runtime, site: Site, dir: Dir, mut s: Session, port: u16, line: String) waits {
@@ -270,11 +291,20 @@ fn release_case(
     )
     command(rt, site, dir, mut s, addr.port, "3 update v0.7.0")
     await_job(rt, site, dir, mut s)
-    if s.status.reason != fault {
-        return Error("\(format) expected \(fault), received \(status_line(s.status))")
+    let expected = if fault == "length" {
+        string.from("network")
+    } else {
+        string.from(fault)
+    }
+    if s.status.reason != expected {
+        return Error("\(format) expected \(expected), received \(status_line(s.status))")
     }
     result.unwrap(task.join(take serve))
-    assert(s.status.done == size && s.status.total == size)
+    if fault == "length" {
+        assert(s.status.done == 0 && s.status.total == 0)
+    } else {
+        assert(s.status.done == size && s.status.total == size)
+    }
     if fault == "-" {
         assert(s.status.state == "ready")
         command(rt, site, dir, mut s, 0, "4 restart v0.8.0")
@@ -311,6 +341,16 @@ fn loopback_refusals(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] wai
     for fault in ["checksum", "layout", "extract"] {
         release_case(tasks, clk, n, ".tar.gz", fault)?
     }
+    Ok(())
+}
+
+@test
+fn truncated_large_content_length_is_bounded(
+    tasks: Tasks,
+    clk: Clock,
+    n: Net,
+) -> Result[(), String] waits {
+    release_case(tasks, clk, n, ".tar.gz", "length")?
     Ok(())
 }
 

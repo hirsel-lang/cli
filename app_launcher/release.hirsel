@@ -177,7 +177,7 @@ fn body(
     if total > limit {
         return Error("reply")
     }
-    let mut out: Bytes = list.with_capacity(total)
+    let mut out: Bytes = list.with_capacity(order.min(total, 1048576))
     let mut block: Bytes = list.with_capacity(65536)
     let mut hash = std.sha256.start()
     loop {

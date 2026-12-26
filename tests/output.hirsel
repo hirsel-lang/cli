@@ -73,6 +73,23 @@ fn jaro_values() -> Result[(), ()] {
     Ok(())
 }
 
+/// bug: stable suggestion ordering or the single-pass best candidate changes the declaration
+/// order of equal scores, which changes clap's diagnostics.
+/// oracle: the hand-ranked `co` candidates from the report format, including its equal-score tie.
+@test
+fn suggestion_ties_keep_report_order() -> Result[(), ()] {
+    let candidates: List[String] = ["add", "clone", "commit", "config"]
+    let ranked = similar("co", candidates)
+    if list.len(ranked) != 3
+        || ranked[0] != "commit"
+        || ranked[1] != "config"
+        || ranked[2] != "clone"
+        || best("co", candidates) != Some("clone") {
+        fail("suggestion tie order changed")
+    }
+    Ok(())
+}
+
 fn tidy_like() -> Spec {
     let mut s = spec("app", "")
     let top = root(s)

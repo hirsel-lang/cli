@@ -7,18 +7,21 @@ fn similar(word: String, candidates: List[String]) -> List[String] {
     for i in 0 .. list.len(candidates) {
         let score = strsim.jaro(word, candidates[i])
         if float.gt(score, 0.7) {
-            let mut at = list.len(scored)
-            while at > 0 && float.gt(scored[at - 1].0, score) {
-                at -= 1
-            }
             list.push(mut scored, (score, i))
-            let mut j = list.len(scored) - 1
-            while j > at {
-                list.swap(mut scored, j, j - 1)
-                j -= 1
-            }
         }
     }
+    list.sort_stable(
+        mut scored,
+        scoped fn(a: (f64, u64), b: (f64, u64)) -> Order {
+            if float.lt(a.0, b.0) {
+                Less
+            } else if float.gt(a.0, b.0) {
+                Greater
+            } else {
+                Equal
+            }
+        },
+    )
     let mut out: List[String] = list.with_capacity(list.len(scored))
     for p in scored {
         list.push(mut out, string.from(candidates[p.1]))
@@ -28,8 +31,27 @@ fn similar(word: String, candidates: List[String]) -> List[String] {
 
 // The single best candidate, as clap takes it for a flag or a value.
 fn best(word: String, candidates: List[String]) -> Option[String] {
-    let mut all = similar(word, candidates)
-    list.pop(mut all)
+    let mut found: Option[(f64, u64)] = None
+    for i in 0 .. list.len(candidates) {
+        let score = strsim.jaro(word, candidates[i])
+        if !float.gt(score, 0.7) {
+            continue
+        }
+        match found {
+            Some(previous) => {
+                if float.ge(score, previous.0) {
+                    found = Some((score, i))
+                }
+            }
+            None => {
+                found = Some((score, i))
+            },
+        }
+    }
+    match found {
+        Some(winner) => Some(string.from(candidates[winner.1])),
+        None => None,
+    }
 }
 
 // The long names `--name` could have meant on `cmd`, in clap's order: declared flags and

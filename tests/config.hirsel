@@ -30,6 +30,14 @@ fn fixture() -> List[(String, EnvRead)] {
     t
 }
 
+fn env_table(rows: List[(String, EnvRead)]) -> Map[String, EnvRead] {
+    let mut out: Map[String, EnvRead] = map.new()
+    for (name, read) in rows {
+        map.insert(mut out, string.from(name), clone(read))
+    }
+    out
+}
+
 // A reader over the space-separated words of line, with the fixture environment or none.
 fn reader(line: String, with_env: bool, max_errors: u64) -> Reader {
     let mut words: List[String] = list.new()
@@ -41,11 +49,21 @@ fn reader(line: String, with_env: bool, max_errors: u64) -> Reader {
         at = next
     }
     let source = if with_env {
-        Fixed(fixture())
+        Fixed(env_table(fixture()))
     } else {
         NoEnv
     }
     over(take words, take source, max_errors)
+}
+
+fn many_env_reader() -> Reader {
+    let mut table: Map[String, EnvRead] = map.new()
+    map.insert(mut table, "X", Set("41"))
+    for i in 0u64 .. 64 {
+        map.insert(mut table, "KEY\(i)", Set("\(i)"))
+    }
+    map.insert(mut table, "Y", Set("63"))
+    over(list.new(), Fixed(take table), 4)
 }
 
 fn holds(ok: bool, name: String) -> Result[(), ()] {
@@ -87,6 +105,48 @@ fn invalid_values_name_the_format() -> Result[(), ()] {
 @test
 fn errors_past_the_bound_are_counted() -> Result[(), ()] {
     holds(bounded_errors(), "bounded_errors")
+}
+
+/// bug: many long flags or environment variables make reads depend on an incidental scan order,
+/// lose an exact value, or change the error stream while the indexes are populated.
+/// oracle: every generated flag is an independent unknown and every generated environment key is
+/// an exact decimal value, checked row by row rather than by a self-produced summary.
+@test
+fn many_flags_and_environment_keys_keep_parity() -> Result[(), ()] {
+    let mut words: List[String] = list.new()
+    for i in 0u64 .. 64 {
+        list.push(mut words, "--unknown\(i)")
+    }
+    list.push(mut words, "--x=37")
+    let mut r = over(take words, NoEnv, 100)
+    let x = u64(mut r, "X")
+    let Error(errors) = finish(take r) else {
+        fail("unknown flags were accepted")
+    }
+    if x != 37 || list.len(errors) != 64 {
+        fail("many long flags changed value or error count")
+    }
+    for i in 0u64 .. 64 {
+        let Unknown(name) = errors[i] else {
+            fail("many long flags changed error kind")
+        }
+        if name != "--unknown\(i)" {
+            fail("many long flags changed error order")
+        }
+    }
+    let mut env = many_env_reader()
+    let x = u64(mut env, "X")
+    let key = u64(mut env, "Y")
+    if x != 41 {
+        fail("many environment keys changed X")
+    }
+    if key != 63 {
+        fail("many environment keys changed Y")
+    }
+    if !passed(take env) {
+        fail("many environment keys changed error state")
+    }
+    Ok(())
 }
 
 /// bug: a flag token, an attached or following value, `--`, `-`, a repeat, an unknown flag,

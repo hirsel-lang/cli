@@ -5,6 +5,7 @@ pub opaque type Reader {
     source: Source,
     arguments: List[String],
     claims: Bytes,
+    long_flags: Map[String, List[u64]],
     modes: Map[String, bool],
     help: bool,
     usage: String,
@@ -41,7 +42,7 @@ const CONSUMED: u8 = 6
 
 // Where environment reads go: no environment, or the granted variables read once at new.
 // A key the table does not list is denied, as it is for a key an Env grant does not name.
-type Source = NoEnv | Fixed(List[(String, EnvRead)])
+type Source = NoEnv | Fixed(Map[String, EnvRead])
 
 type EnvRead = Unset | Set(String) | Unreadable
 
@@ -60,8 +61,8 @@ pub fn new(source: Option[Env], a: Args, max_errors: u64) -> Reader {
     over(take words, take from, max_errors)
 }
 
-fn snapshot(e: Env) -> List[(String, EnvRead)] {
-    let mut table: List[(String, EnvRead)] = list.with_capacity(env.len(e))
+fn snapshot(e: Env) -> Map[String, EnvRead] {
+    let mut table: Map[String, EnvRead] = map.new()
     for i in 0 .. env.len(e) {
         let Some(name) = env.name(e, i) else {
             continue
@@ -72,13 +73,14 @@ fn snapshot(e: Env) -> List[(String, EnvRead)] {
             Error(Denied) => continue,
             Error(NotUtf8) => Unreadable,
         }
-        list.push(mut table, (string.from(name), take read))
+        map.insert(mut table, string.from(name), take read)
     }
     table
 }
 
 fn over(take words: List[String], take source: Source, max_errors: u64) -> Reader {
     let mut claims: Bytes = list.with_capacity(list.len(words))
+    let mut long_flags: Map[String, List[u64]] = map.new()
     let mut flags = true
     let mut help = false
     for i in 0 .. list.len(words) {
@@ -99,11 +101,24 @@ fn over(take words: List[String], take source: Source, max_errors: u64) -> Reade
             LOOSE
         }
         list.push(mut claims, kind)
+        if kind == LONG_FLAG {
+            let end = flag_end(token)
+            let key = string.slice(token, 0, end)
+            map.update_or_insert(
+                mut long_flags,
+                string.from(key),
+                list.new(),
+                scoped fn(mut positions: List[u64]) {
+                    list.push(mut positions, i)
+                },
+            )
+        }
     }
     Reader(
         source,
         arguments: take words,
         claims: take claims,
+        long_flags: take long_flags,
         modes: map.new(),
         help,
         usage: string.new(),
@@ -194,24 +209,20 @@ fn flag_end(token: String) -> u64 noalloc {
 }
 
 fn claim_flag(mut r: Reader, name: String, switch: bool, mut next: u64) -> Option[u64] noalloc {
-    while next < list.len(r.claims) {
-        let i = next
+    let Some(positions) = map.get(r.long_flags, name) else {
+        return None
+    }
+    while next < list.len(positions) {
+        let i = positions[next]
         next += 1
-        let kind = r.claims[i]
-        if kind != LONG_FLAG && kind != CLAIMED_FLAG {
-            continue
-        }
         let token = r.arguments[i]
         let end = flag_end(token)
-        if string.slice(token, 0, end) != name {
-            continue
-        }
         let _ = list.set(mut r.claims, i, CLAIMED_FLAG)
         if !switch
             && end == string.byte_len(token)
-            && next < list.len(r.claims)
-            && r.claims[next] == LOOSE {
-            let _ = list.set(mut r.claims, next, FLAG_VALUE)
+            && i + 1 < list.len(r.claims)
+            && r.claims[i + 1] == LOOSE {
+            let _ = list.set(mut r.claims, i + 1, FLAG_VALUE)
         }
         return Some(i)
     }
@@ -245,16 +256,14 @@ fn read_env[T](
     match source {
         NoEnv => Ok(None),
         Fixed(table) => {
-            for row in table {
-                if row.0 == key {
-                    return match row.1 {
-                        Set(value) => Ok(Some(parse(value)?)),
-                        Unset => Ok(None),
-                        Unreadable => Error(NonUtf8),
-                    }
-                }
+            match map.get(table, key) {
+                Some(read) => match read {
+                    Set(value) => Ok(Some(parse(string.from(value))?)),
+                    Unset => Ok(None),
+                    Unreadable => Error(NonUtf8),
+                },
+                None => Error(Denied),
             }
-            Error(Denied)
         },
     }
 }
