@@ -120,8 +120,8 @@ fn exact_manifest_and_staged_layout(tasks: Tasks, clk: Clock) -> Result[(), Stri
 }
 
 @test
-fn recover_each_rename_boundary(root: Dir) -> Result[(), String] waits {
-    for step in 0u64 .. 5 {
+fn recover_each_exchange_boundary(root: Dir) -> Result[(), String] waits {
+    for step in 0u64 .. 7 {
         let (d, tmp) = scratch(root)
         let site = fixture_site(d)
         let staged = staged_path(site, WORK)
@@ -135,17 +135,24 @@ fn recover_each_rename_boundary(root: Dir) -> Result[(), String] waits {
             new_id: dir_id(d, staged),
         )
         save_swap(site, swap)?
+        assert(dir_id(d, site.name) == swap.old_id)
         if step >= 1 {
-            move_dir(d, site.name, "\(WORK).old")?
+            prepare_exchange(site, swap)?
+            assert(dir_id(d, site.name) == swap.old_id && dir_id(d, sibling(swap)) == swap.new_id)
         }
         if step >= 2 {
-            move_dir(d, staged, site.name)?
+            exchange(site, swap, swap.old_id, swap.new_id)?
+            assert(dir_id(d, site.name) == swap.new_id && dir_id(d, sibling(swap)) == swap.old_id)
         }
-        if step == 3 {
+        let keep = step == 3 || step == 5
+        if keep {
             confirm(site, swap)?
+        } else if step >= 4 {
+            exchange(site, swap, swap.new_id, swap.old_id)?
+            assert(dir_id(d, site.name) == swap.old_id && dir_id(d, sibling(swap)) == swap.new_id)
         }
-        if step == 4 {
-            move_dir(d, site.name, staged)?
+        if step >= 5 {
+            result.unwrap(std.dir.remove_all(d, sibling(swap)))
         }
         let pending = recover(site)?
         if step == 2 {
@@ -158,16 +165,17 @@ fn recover_each_rename_boundary(root: Dir) -> Result[(), String] waits {
         }
         assert(
             dir_id(d, site.name)
-                == if step == 3 {
+                == if keep {
                     swap.new_id
                 } else {
                     swap.old_id
                 },
         )
-        assert(absent(d, journal(site)) && absent(d, WORK) && absent(d, "\(WORK).old"))
+        assert(absent(d, journal(site)) && absent(d, WORK) && absent(d, "\(WORK).swap"))
         let mut s = session(Install(kind: "managed", tag: "v0.6.0", inode: swap.old_id))
         take_note(site, mut s.status)
-        if step == 3 {
+        assert(option.is_none(recover(site)?))
+        if keep {
             assert(s.status.state == "idle")
         } else {
             assert(
@@ -190,10 +198,10 @@ fn recovery_never_removes_an_unrelated_tree(root: Dir) -> Result[(), String] wai
     let (d, tmp) = scratch(root)
     let site = fixture_site(d)
     let _ = result.unwrap(std.dir.create_dir_all(d, "demo"))
-    let _ = result.unwrap(std.dir.create_dir_all(d, "\(WORK).old"))
+    let _ = result.unwrap(std.dir.create_dir_all(d, "\(WORK).swap"))
     let _ = result.unwrap(std.dir.create_dir_all(d, WORK))
     result.unwrap(std.file.write(d, "demo/user", b"mine"))
-    result.unwrap(std.file.write(d, "\(WORK).old/user", b"theirs"))
+    result.unwrap(std.file.write(d, "\(WORK).swap/user", b"theirs"))
     save_swap(site, Swap(work: WORK, previous: "v0.6.0", target: "v0.7.0", old_id: 1, new_id: 2))?
     if let Ok(_) = recover(site) {
         return Error("stale journal")
@@ -204,7 +212,7 @@ fn recovery_never_removes_an_unrelated_tree(root: Dir) -> Result[(), String] wai
     }
     assert(
         small(d, "demo/user", 16) == Some("mine")
-            && small(d, "\(WORK).old/user", 16) == Some("theirs"),
+            && small(d, "\(WORK).swap/user", 16) == Some("theirs"),
     )
     result.unwrap(std.dir.remove_all(root, tmp))
     Ok(())
@@ -214,7 +222,24 @@ fn serve_mock(take server: std.sim.exec.Server) -> u64 waits {
     std.sim.exec.serve(take server).kills
 }
 
+fn live_pair(site: Site) -> Swap waits {
+    let parent = site.parent
+    let staged = staged_path(site, WORK)
+    let old = result.unwrap(std.dir.create_dir_all(parent, site.name))
+    let new = result.unwrap(std.dir.create_dir_all(parent, staged))
+    result.unwrap(std.file.write(old, "VERSION", b"v0.6.0"))
+    result.unwrap(std.file.write(new, "VERSION", b"v0.7.0"))
+    Swap(
+        work: WORK,
+        previous: "v0.6.0",
+        target: "v0.7.0",
+        old_id: dir_id(parent, site.name),
+        new_id: dir_id(parent, staged),
+    )
+}
+
 fn handoff_case(
+    root: Dir,
     tasks: Tasks,
     clk: Clock,
     n: Net,
@@ -222,14 +247,13 @@ fn handoff_case(
     greeting: bool,
     want: u8,
 ) -> Result[(), String] waits {
-    let (parent, server) = disk(tasks, clk)
+    let (parent, tmp) = scratch(root)
     let site = fixture_site(parent)
-    let _ = fixture_bundle(parent, "demo", "v0.6.0")
-    let _ = fixture_bundle(parent, staged_path(site, WORK), "v0.7.0")
+    let swap = live_pair(site)
     let dir = result.unwrap(std.dir.create_dir_all(parent, "channel"))
     let installed = classify(parent, "demo", site.config.layout, true)
     let held = lock_install(site)?
-    let swap = begin_swap(site, installed, WORK, "v0.7.0")?
+    activate(site, swap)?
     release_lock(take held)
     let mut pending = startup(site)
     let Watch(_, _) = pending else {
@@ -266,7 +290,7 @@ fn handoff_case(
     assert(code == want)
     let again = settle(site, take pending, s.greeted)?
     assert(again != greeting)
-    assert(absent(parent, journal(site)) && absent(parent, WORK) && absent(parent, "\(WORK).old"))
+    assert(absent(parent, journal(site)) && absent(parent, WORK) && absent(parent, "\(WORK).swap"))
     if greeting {
         assert(dir_id(parent, "demo") == swap.new_id && version(parent, "demo/VERSION") == "v0.7.0")
     } else {
@@ -279,15 +303,20 @@ fn handoff_case(
         assert(status_line(old.status) == "0 failed managed v0.6.0 v0.7.0 0 0 handoff\n")
     }
     let _ = std.task.cancel_join(take mock)
-    let _ = std.task.cancel_join(take server)
+    result.unwrap(std.dir.remove_all(root, tmp))
     Ok(())
 }
 
 @test
-fn child_greeting_crash_and_timeout(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] waits {
-    handoff_case(tasks, clk, n, Immediate(17), true, 17)?
-    handoff_case(tasks, clk, n, Immediate(1), false, 1)?
-    handoff_case(tasks, clk, n, IgnoreTerm, false, 137)
+fn child_greeting_crash_and_timeout(
+    root: Dir,
+    tasks: Tasks,
+    clk: Clock,
+    n: Net,
+) -> Result[(), String] waits {
+    handoff_case(root, tasks, clk, n, Immediate(17), true, 17)?
+    handoff_case(root, tasks, clk, n, Immediate(1), false, 1)?
+    handoff_case(root, tasks, clk, n, IgnoreTerm, false, 137)
 }
 
 @test
@@ -352,24 +381,22 @@ fn cancel_and_late_install_edits(tasks: Tasks, clk: Clock, n: Net) -> Result[(),
 }
 
 @test
-fn active_owner_receives_only_a_hello(tasks: Tasks, clk: Clock) -> Result[(), String] waits {
-    let (parent, server) = disk(tasks, clk)
+fn active_owner_receives_only_a_hello(root: Dir) -> Result[(), String] waits {
+    let (parent, tmp) = scratch(root)
     let site = fixture_site(parent)
-    let _ = fixture_bundle(parent, "demo", "v0.6.0")
-    let _ = fixture_bundle(parent, staged_path(site, WORK), "v0.7.0")
+    let swap = live_pair(site)
     let held = lock_install(site)?
-    let installed = classify(parent, "demo", site.config.layout, true)
-    let swap = begin_swap(site, installed, WORK, "v0.7.0")?
+    activate(site, swap)?
     let pending = startup(site)
     let Confirm(_) = pending else {
         return Error("lock owner lost")
     }
     assert(!confirmed(site, swap))
     assert(!settle(site, take pending, true)?)
-    assert(confirmed(site, swap) && !absent(parent, "\(WORK).old"))
+    assert(confirmed(site, swap) && !absent(parent, "\(WORK).swap"))
     assert(!settle(site, Watch(take swap, take held), false)?)
-    assert(absent(parent, "\(WORK).old") && absent(parent, journal(site)))
-    let _ = std.task.cancel_join(take server)
+    assert(absent(parent, "\(WORK).swap") && absent(parent, journal(site)))
+    result.unwrap(std.dir.remove_all(root, tmp))
     Ok(())
 }
 

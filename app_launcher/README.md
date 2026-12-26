@@ -8,50 +8,78 @@ restart and confirm startup.
 ## Build the launcher
 
 Bind this package as `up` with
-`authority: [Dir, Clock, Tasks, Random, Net, Secret, HostExec]`. The HTTP client
-uses Secret internally. No token, GitHub API access or external Exec policy
-file is needed. Use a standalone build with `--grant Exec=host`. HostExec gives
-the launcher the ability to start programs as the current OS user.
+`authority: [Dir, Env, Clock, Tasks, Random, Net, Secret, HostExec]`. The HTTP
+client uses Secret internally. Build a standalone executable with
+`--grant Exec=host`. HostExec lets the launcher start programs as the current
+OS user. No token, GitHub API access or external Exec policy file is needed.
+
+This entry works for both layouts. Use the same binary after moving the
+installation, renaming its outer directory or adding a symlink on PATH.
 
 ```hirsel
 pub fn main(
     h: HostExec, c: Clock, tasks: Tasks, random: Random,
-    parent: Dir, tmp: Dir, a: Args, n: Net,
+    parent: Dir, tmp: Dir, vars: Env, a: Args, n: Net,
 ) -> Result[(), Exit] waits {
     let rt = up.launcher.Runtime(temporary: tmp, clock: c, random, net: n, tasks)
-    let cfg = up.launcher.config(
-        "demo", "https://github.com/example/demo/releases", "demo-linux-x86_64",
-        up.launcher.linux("demo-client", "demo-game"),
-    )
+    let releases = "https://github.com/example/demo/releases"
+    let cfg = if target.os == target.Macos {
+        up.launcher.config(
+            "demo", releases, "demo-macos-arm64",
+            up.launcher.macos("Demo.app", "Demo", "demo-game"),
+        )
+    } else {
+        up.launcher.config(
+            "demo", releases, "demo-linux-x86_64",
+            up.launcher.linux("demo-client", "demo-game"),
+        )
+    }
     let mut argv: List[String] = list.new()
     for i in 0u64 .. args.len(a) {
         list.push(mut argv, string.from(option.unwrap(args.get(a, i))))
     }
-    let code = up.launcher.run(h, rt, cfg, parent, "demo", "", "/opt/apps", argv)
+    let code = up.launcher.run(h, rt, cfg, parent, vars, argv)
     if code == 0 { Ok(()) } else { Error(Exit(status: code)) }
 }
 ```
 
-Bind the parent of the install with an absolute grant. Here the installer
-has set the data home to `/opt/apps` and the managed path is `/opt/apps/demo`.
-Pass actual HOME and XDG_DATA_HOME values as the two strings before argv.
-Use an empty string for an unset variable. The launcher gets the absolute
-parent from the grant. It cannot infer the running executable's path.
-Use `--rebind-dir parent=ABS_PATH` when building for another install parent.
+Use these program grants on Linux. For macOS, set `up: 3` and use
+`Dir("/private/tmp")` because `/tmp` is a symlink there. Grant the application
+the same temporary directory. Adjust the network grants for your release
+host and its asset redirects. Every production request requires HTTPS.
 
 ```text
-DirView(
-    path: "/opt/apps",
-    read_only: false,
-    rights: [ReadRoot, ReadLinkData, CreateLink, ClassifyExecutable,
-             CreateExecutable, SetMode],
-)
+grants: Some([
+    HostExec, Clock, Tasks, Random,
+    InstalledDirView(
+        up: 1,
+        read_only: false,
+        rights: [ReadRoot, ReadLinkData, CreateLink, ClassifyExecutable,
+                 CreateExecutable, SetMode],
+    ),
+    Dir("/tmp"),
+    Env(["HOME", "XDG_DATA_HOME"]),
+    Args,
+    Net(Resolve("github.com")),
+    Net(Resolve("release-assets.githubusercontent.com")),
+    Net(Connect(cidr: "0.0.0.0/0", first_port: 443, last_port: 443)),
+    Net(Connect(cidr: "::/0", first_port: 443, last_port: 443)),
+    Net(Tls("github.com 443-443 System")),
+    Net(Tls("release-assets.githubusercontent.com 443-443 System")),
+]),
 ```
 
-Grant the same temporary directory to both programs, normally `Dir("/tmp")`.
-Grant Resolve, Connect and TLS with system trust for the release host and
-its asset redirects. The test loopback origin is internal. Production
-requests and every redirected asset request require HTTPS.
+`up` counts directories above the real executable's directory. One level
+above `demo/demo-client` and three above `Demo.app/Contents/MacOS/Demo` both
+select the install parent. The writable view covers that parent, including
+siblings used for staging. No `--rebind-dir` or install path is needed.
+
+`ReadRoot` allows `std.dir.root(parent)` to read the canonical parent and
+`host.executable_relative` to return the components beneath it. The launcher
+uses the first component as the actual install name and verifies the rest
+against the configured launcher path. The current directory and argv cannot
+select an installation. HOME and XDG_DATA_HOME only determine eligibility
+for updates. Either variable may be unset.
 
 The default download limit is 512 MiB and the unpacked limit is 1 GiB.
 The worker reads chunks, hashes them and reports progress while retaining
@@ -122,16 +150,20 @@ are available for consumers that need to inspect individual decisions.
 
 Coordinate other installers on the sibling `.<prefix>-install.lock` file and
 refuse to replace an install with a pending `.<prefix>-update.journal`.
-Leave the lock file in place. The directory renames are individually
-atomic. Between the two renames the install name is absent. If the machine
-stops there, an external copy of the launcher bound to the same parent can
-recover the saved directory. A launcher inside the missing directory
-cannot start itself. Keep both versions and the journal together.
+Leave the lock file in place. The updater records both directory identities,
+moves the verified tree to a unique sibling, then calls `host.exchange_dir`
+once. Linux uses `RENAME_EXCHANGE` and macOS uses `RENAME_SWAP`. If the
+filesystem refuses the exchange, the old install stays live. Rollback uses
+the same atomic operation, so the install name always exists.
 
-The new launcher acknowledges the application's hello to the lock holder.
-Startup failure or timeout restores the old directory and reports
-`handoff` once. The next launch can settle an interrupted handoff. Recovery
-checks recorded directory identities before deleting a backup.
+On the next interactive launch, the lock holder checks the journal against
+the live and sibling directory identities. If the old tree is live it
+discards abandoned staging. If the new tree is live it waits for the
+application's hello, or accepts an already recorded confirmation, before
+removing the old tree. Startup failure or timeout exchanges the old tree
+back and reports `handoff` once. Recovery refuses unexpected identities.
+Keep the journal, staging directory and swap sibling together until recovery
+finishes.
 
 Run the package laws from the workspace with
 

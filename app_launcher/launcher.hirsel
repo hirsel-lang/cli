@@ -543,24 +543,55 @@ fn run_site(
     }
 }
 
+fn variable(vars: Env, key: String) -> String {
+    match env.get(vars, key) {
+        Ok(Some(value)) => string.from(value),
+        _ => "",
+    }
+}
+
+fn install_name(parent: Dir, layout: BundleLayout) -> Option[String] waits {
+    let mut raw: Bytes = list.with_capacity(4096)
+    let n = result.ok(host.executable_relative(parent, mut raw))?
+    if n != list.len(raw) {
+        return None
+    }
+    for i in 0u64 .. n {
+        if raw[i] == 0u8 {
+            raw[i] = 47u8
+        }
+    }
+    let path = string.view_utf8(raw)?
+    let (name, launcher) = string.split_once(path, "/")?
+    if !std.path.is_name(name) || launcher != layout.launcher {
+        return None
+    }
+    Some(clone(name))
+}
+
 pub fn run(
     host_exec: HostExec,
     rt: Runtime,
     c: AppConfig,
     parent: Dir,
-    name: String,
-    home: String,
-    data: String,
+    vars: Env,
     argv: List[String],
 ) -> u8 waits {
-    if !valid_config(c) || !std.path.is_name(name) {
+    let Some(name) = install_name(parent, c.layout) else {
+        return 127
+    }
+    if !valid_config(c) {
         return 127
     }
     let Ok(path) = std.dir.root(parent) else {
         return 127
     }
-    let root = "\(path)/\(name)"
-    let expected = managed_path(c, root, home, data)
+    let root = if path == "/" {
+        "/\(name)"
+    } else {
+        "\(path)/\(name)"
+    }
+    let expected = managed_path(c, root, variable(vars, "HOME"), variable(vars, "XDG_DATA_HOME"))
     let site = Site(parent, name: clone(name), absolute: take root, config: clone(c), expected)
     let p = paths(c.layout, site.absolute)
     run_site(

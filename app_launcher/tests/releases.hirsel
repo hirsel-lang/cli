@@ -283,42 +283,13 @@ fn release_case(
         assert(s.armed)
         command(rt, site, dir, mut s, 0, "4 cancel")
         assert(s.armed)
-        let pending = restart(unsigned, site, mut s)?
-        assert(version(parent, "demo/VERSION") == "v0.7.0")
-        let (e, port) = provide.exec(bytes 8192)
-        let program = std.sim.exec.Program(
-            name: "demo-client",
-            exit: Immediate(7),
-            stdout: b"",
-            stderr: b"",
-        )
-        let mock = task.spawn(
-            tasks,
-            bytes 1048576,
-            std.sim.exec.Server(program: take program, time: clk, port: take port),
-            serve_mock,
-        )
-        let code = handoff(
-            site,
-            clk,
-            take pending,
-            scoped fn() -> Result[Proc, ExecError] waits {
-                let launch = Launch(
-                    program: "demo-client",
-                    args: [b"two words"],
-                    env: [],
-                    dir: "cwd",
-                    path: "",
-                    io: Streams(stdin: Discard, stdout: Discard, stderr: Discard),
-                )
-                let Spawned(take child, _, _, _) = std.process.spawn(e, launch) ?=> |_| Denied
-                let _ = result.unwrap(settle(site, startup(site), true))
-                Ok(take child)
-            },
-        )?
-        assert(code == Some(7u8) && absent(parent, journal(site)))
-        let _ = std.task.cancel_join(take mock)
-        assert(version(parent, "demo/VERSION") == "v0.7.0")
+        let Settled = restart(unsigned, site, mut s)? else {
+            return Error("the simulated filesystem cannot exchange directories")
+        }
+        take_note(site, mut s.status)
+        assert(s.status.reason == "swap")
+        assert(version(parent, "demo/VERSION") == "v0.6.0")
+        assert(absent(parent, journal(site)))
     } else {
         assert(s.status.state == "failed" && s.work == "")
         assert(version(parent, "demo/VERSION") == "v0.6.0")
@@ -340,5 +311,52 @@ fn loopback_refusals(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] wai
     for fault in ["checksum", "layout", "extract"] {
         release_case(tasks, clk, n, ".tar.gz", fault)?
     }
+    Ok(())
+}
+
+@test
+fn confirmed_live_handoff(root: Dir, tasks: Tasks, clk: Clock) -> Result[(), String] waits {
+    let (parent, tmp) = scratch(root)
+    let site = fixture_site(parent)
+    let swap = live_pair(site)
+    let held = lock_install(site)?
+    activate(site, swap)?
+    let pending = Watch(take swap, take held)
+    assert(version(parent, "demo/VERSION") == "v0.7.0")
+    let (e, port) = provide.exec(bytes 8192)
+    let program = std.sim.exec.Program(
+        name: "demo-client",
+        exit: Immediate(7),
+        stdout: b"",
+        stderr: b"",
+    )
+    let mock = task.spawn(
+        tasks,
+        bytes 1048576,
+        std.sim.exec.Server(program: take program, time: clk, port: take port),
+        serve_mock,
+    )
+    let code = handoff(
+        site,
+        clk,
+        take pending,
+        scoped fn() -> Result[Proc, ExecError] waits {
+            let launch = Launch(
+                program: "demo-client",
+                args: [b"two words"],
+                env: [],
+                dir: "cwd",
+                path: "",
+                io: Streams(stdin: Discard, stdout: Discard, stderr: Discard),
+            )
+            let Spawned(take child, _, _, _) = std.process.spawn(e, launch) ?=> |_| Denied
+            let _ = result.unwrap(settle(site, startup(site), true))
+            Ok(take child)
+        },
+    )?
+    assert(code == Some(7u8) && absent(parent, journal(site)))
+    let _ = std.task.cancel_join(take mock)
+    assert(version(parent, "demo/VERSION") == "v0.7.0")
+    result.unwrap(std.dir.remove_all(root, tmp))
     Ok(())
 }

@@ -84,22 +84,29 @@ fn dir_id(d: Dir, path: String) -> u64 waits {
     stat.inode
 }
 
-fn move_dir(parent: Dir, from: String, to: String) -> Result[(), String] waits {
-    if !absent(parent, to) {
+fn sibling(swap: Swap) -> String {
+    "\(swap.work).swap"
+}
+
+fn prepare_exchange(site: Site, swap: Swap) -> Result[(), String] waits {
+    let path = staged_path(site, swap.work)
+    let d = site.parent
+    host.rename_dir(d, path, sibling(swap)) ?=> |_| "swap"
+    host.sync_dir(d) ?=> |_| "disk"
+    if let Some(base) = std.path.parent(path) {
+        host.sync_dir_at(d, base) ?=> |_| "disk"
+    }
+    Ok(())
+}
+
+fn exchange(site: Site, swap: Swap, live: u64, other: u64) -> Result[(), String] waits {
+    let d = site.parent
+    let name = sibling(swap)
+    if dir_id(d, site.name) != live || dir_id(d, name) != other {
         return Error("changed")
     }
-    if std.path.is_name(from) && std.path.is_name(to) {
-        std.dir.rename_component(parent, component(from), component(to)) ?=> |_| "swap"
-    } else {
-        host.rename_dir(parent, from, to) ?=> |_| "swap"
-    }
-    host.sync_dir(parent) ?=> |_| "disk"
-    if let Some(base) = std.path.parent(from) {
-        host.sync_dir_at(parent, base) ?=> |_| "disk"
-    }
-    if let Some(base) = std.path.parent(to) {
-        host.sync_dir_at(parent, base) ?=> |_| "disk"
-    }
+    host.exchange_dir(d, site.name, name) ?=> |_| "swap"
+    host.sync_dir(d) ?=> |_| "disk"
     Ok(())
 }
 
@@ -140,7 +147,7 @@ fn begin_swap(
 ) -> Result[Swap, String] waits {
     let d = site.parent
     if !absent(d, journal(site))
-        || !absent(d, "\(work).old")
+        || !absent(d, "\(work).swap")
         || compare_tags(target, install.tag) != Some(Greater) {
         return Error("changed")
     }
@@ -164,18 +171,31 @@ fn begin_swap(
         old_id: install.inode,
         new_id: id,
     )
-    save_swap(site, swap)?
-    move_dir(d, site.name, "\(work).old")?
-    move_dir(d, path, site.name)?
+    activate(site, swap)?
     Ok(take swap)
 }
 
-fn clear_swap(site: Site, swap: Swap) -> Result[(), String] waits {
-    if !absent(site.parent, swap.work) {
-        std.dir.remove_all(site.parent, swap.work) ?=> |_| "disk"
+fn activate(site: Site, swap: Swap) -> Result[(), String] waits {
+    save_swap(site, swap)?
+    prepare_exchange(site, swap)?
+    exchange(site, swap, swap.old_id, swap.new_id)
+}
+
+fn clear_swap(site: Site, swap: Swap, discarded: u64) -> Result[(), String] waits {
+    let d = site.parent
+    let other = sibling(swap)
+    if !absent(d, other) {
+        if dir_id(d, other) != discarded {
+            return Error("changed")
+        }
+        std.dir.remove_all(d, other) ?=> |_| "disk"
     }
-    std.file.remove(site.parent, journal(site)) ?=> |_| "disk"
-    host.sync_dir(site.parent) ?=> |_| "disk"
+    host.sync_dir(d) ?=> |_| "disk"
+    std.file.remove(d, journal(site)) ?=> |_| "disk"
+    host.sync_dir(d) ?=> |_| "disk"
+    if !absent(d, swap.work) {
+        std.dir.remove_all(d, swap.work) ?=> |_| "disk"
+    }
     Ok(())
 }
 
@@ -193,31 +213,19 @@ fn commit_swap(site: Site, swap: Swap) -> Result[(), String] waits {
     if dir_id(site.parent, site.name) != swap.new_id {
         return Error("changed")
     }
-    let old = "\(swap.work).old"
-    if !absent(site.parent, old) {
-        if dir_id(site.parent, old) != swap.old_id {
+    if !confirmed(site, swap) {
+        if dir_id(site.parent, sibling(swap)) != swap.old_id {
             return Error("changed")
         }
-        if !confirmed(site, swap) {
-            confirm(site, swap)?
-        }
-        std.dir.remove_all(site.parent, old) ?=> |_| "disk"
+        confirm(site, swap)?
     }
-    clear_swap(site, swap)
+    clear_swap(site, swap, swap.old_id)
 }
 
 fn restore(site: Site, swap: Swap, reason: String) -> Result[(), String] waits {
-    let old = "\(swap.work).old"
-    let d = site.parent
-    if dir_id(d, old) != swap.old_id {
-        return Error("changed")
-    }
-    if dir_id(d, site.name) == swap.new_id {
-        move_dir(d, site.name, staged_path(site, swap.work))?
-    }
-    move_dir(d, old, site.name)?
+    exchange(site, swap, swap.new_id, swap.old_id)?
     note(site, reason, swap.previous, swap.target)
-    clear_swap(site, swap)
+    clear_swap(site, swap, swap.new_id)
 }
 
 // The lock owner alone settles or restores. A second launcher can only
@@ -230,22 +238,21 @@ fn recover(site: Site) -> Result[Option[Swap], String] waits {
         return Error("changed")
     }
     let id = dir_id(site.parent, site.name)
-    let old = "\(swap.work).old"
-    if id == swap.old_id && absent(site.parent, old) {
+    let old = sibling(swap)
+    if id == swap.old_id {
+        if !absent(site.parent, old) && dir_id(site.parent, old) != swap.new_id {
+            return Error("changed")
+        }
         if absent(site.parent, "\(work_prefix(site))outcome") {
             note(site, "stopped", swap.previous, swap.target)
         }
-        clear_swap(site, swap)?
-        return Ok(None)
-    }
-    if absent(site.parent, site.name) {
-        restore(site, swap, "stopped")?
+        clear_swap(site, swap, swap.new_id)?
         return Ok(None)
     }
     if id != swap.new_id {
         return Error("changed")
     }
-    if confirmed(site, swap) || absent(site.parent, old) {
+    if confirmed(site, swap) {
         commit_swap(site, swap)?
         return Ok(None)
     }
@@ -285,7 +292,7 @@ fn collect_staging(site: Site) waits {
         let Ok(take held) = std.file.try_lock(take file) else {
             continue
         }
-        if absent(site.parent, journal(site)) && absent(site.parent, "\(entry.name).old") {
+        if absent(site.parent, journal(site)) && absent(site.parent, "\(entry.name).swap") {
             if let Error(_) = std.dir.remove_all(site.parent, entry.name) {
                 return
             }
