@@ -16,8 +16,8 @@ jobs:
   laws:
     uses: hirsel-lang/.github/.github/workflows/package-laws.yml@2539bbe784d09a2adb3938eebacefaf711d8a0f7
     with:
-      seed: bootstrap-58019dfa
-      seed-sha256: 57c1cc629cdcaf8cb7afcf2c9d92f0f6905f33e3d1feff682e928c16ae15750b
+      seed: bootstrap-e53f1099
+      seed-sha256: 923385bab5cdf76405d241393de6a2aa6586e42a5abf4c587daec54620f95083
       paths: |
         .
         progress
@@ -36,12 +36,15 @@ jobs:
         hirsel.ai/cli@2/cli/help_pages
         hirsel.ai/cli@2/cli/jaro_values
         hirsel.ai/cli@2/cli/one_write_per_tty_table
+        hirsel.ai/cli@2/cli/lookup_matches_declaration_scan
+        hirsel.ai/cli@2/cli/suggestion_ties_keep_report_order
         hirsel.ai/cli@2/cli/plain_markdown
         hirsel.ai/cli@2/cli/token_table
         hirsel.ai/cli@2/cli/writer_stops_when_stdout_closes
         hirsel.ai/cli@2/config/errors_past_the_bound_are_counted
         hirsel.ai/cli@2/config/flag_table
         hirsel.ai/cli@2/config/invalid_values_name_the_format
+        hirsel.ai/cli@2/config/many_flags_and_environment_keys_keep_parity
         hirsel.ai/cli@2/config/read_failures_keep_getter_order
         hirsel.ai/cli@2/config/typed_getters_and_fallbacks
         hirsel.ai/cli@2/envelope/failed_escapes_every_text
