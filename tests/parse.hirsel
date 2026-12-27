@@ -356,7 +356,7 @@ fn digit_short_refused() -> Result[(), ()] {
         },
     ) {
         Ok(Ok(_)) => fail("a digit short name was accepted"),
-        _ => {}
+        Ok(Ok(..) | Error(..)) | Error(..) => {}
     }
     match isolate(
         fn() -> u64 {
@@ -364,7 +364,7 @@ fn digit_short_refused() -> Result[(), ()] {
         },
     ) {
         Ok(Ok(0)) => {}
-        _ => fail("a letter short name was refused"),
+        Ok(Ok(..) | Error(..)) | Error(..) => fail("a letter short name was refused"),
     }
     match isolate(
         fn() -> u64 {
@@ -372,7 +372,7 @@ fn digit_short_refused() -> Result[(), ()] {
         },
     ) {
         Ok(Ok(_)) => fail("one short name was accepted for two negatable flags"),
-        _ => {}
+        Ok(Ok(..) | Error(..)) | Error(..) => {}
     }
     match isolate(
         fn() -> u64 {
@@ -380,7 +380,8 @@ fn digit_short_refused() -> Result[(), ()] {
         },
     ) {
         Ok(Ok(1)) => {}
-        _ => fail("two negatable flags with their own short names were refused"),
+        Ok(Ok(..) | Error(..))
+            | Error(..) => fail("two negatable flags with their own short names were refused"),
     }
     Ok(())
 }
@@ -399,7 +400,7 @@ fn cross_kind() -> u64 {
             Some(_) => 1,
             None => 0,
         },
-        _ => 2,
+        cli.Help(..) | cli.Version | cli.Failed(..) => 2,
     }
 }
 
@@ -414,7 +415,7 @@ fn cross_kind_handle_fails() -> Result[(), ()] {
         },
     ) {
         Ok(Ok(_)) => fail("a value handle read a switch slot"),
-        _ => {}
+        Ok(Ok(..) | Error(..)) | Error(..) => {}
     }
     Ok(())
 }

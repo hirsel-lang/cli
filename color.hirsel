@@ -21,14 +21,14 @@ fn read_var(e: Env, variable: String) -> Var {
 fn var_value(v: Var) -> Option[String] {
     match v {
         VarSet(t) => Some(string.from(t)),
-        _ => None,
+        cli.VarUnset | cli.VarDenied => None,
     }
 }
 
 fn clicolor_disabled(v: Var) -> bool {
     match v {
         VarSet(t) => t == "0",
-        _ => false,
+        cli.VarUnset | cli.VarDenied => false,
     }
 }
 

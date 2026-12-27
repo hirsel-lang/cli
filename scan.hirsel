@@ -82,7 +82,7 @@ pub fn parse_words(s: Spec, words: List[String], source: Option[Env], max_errors
                 Error(Denied) => Unset,
                 Error(NotUtf8) => Unreadable,
             },
-            _ => Unset,
+            (None | Some(..), None | Some(..)) => Unset,
         }
         list.push(mut reads, take read)
     }

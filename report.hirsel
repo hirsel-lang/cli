@@ -244,7 +244,16 @@ pub fn report(s: Spec, f: Failure) -> String {
                     listed_missing = true
                 }
             }
-            _ => {
+            cli.Unknown(..)
+                | cli.Unexpected(..)
+                | cli.NoValue(..)
+                | cli.NotAttached(..)
+                | cli.SwitchValue(..)
+                | cli.Repeated(..)
+                | cli.Invalid(..)
+                | cli.NotChoice(..)
+                | cli.UnknownCommand(..)
+                | cli.More(..) => {
                 if string.byte_len(out) > 0 {
                     string.push(mut out, "\n")
                 }

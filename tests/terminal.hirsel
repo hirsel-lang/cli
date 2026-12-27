@@ -89,7 +89,7 @@ fn write_until_closed(take out: Stdout) -> u64 waits {
             Ok(()) => {},
             Error(e) => match e.error {
                 Closed => return sent,
-                _ => fail("unexpected write error"),
+                NotFound | Denied | Exists | Other(..) | NoSpace => fail("unexpected write error"),
             },
         }
     }

@@ -24,7 +24,18 @@ pub fn plain(source: String) -> Result[String, markdown.ParseLimit] {
             Code(text) => string.push(mut out, string.slice(tree.text, text.start, text.end)),
             SoftBreak => string.push(mut out, " "),
             HardBreak => string.push(mut out, "\n"),
-            _ => {},
+            markdown.Document
+                | markdown.BlockQuote
+                | markdown.ListBlock(..)
+                | markdown.Item
+                | markdown.HtmlBlock(..)
+                | markdown.ThematicBreak
+                | markdown.HtmlInline(..)
+                | markdown.Emphasis
+                | markdown.Strong
+                | markdown.Link(..)
+                | markdown.Image(..)
+                | markdown.Wikilink(..) => {},
         }
     }
     Ok(out)

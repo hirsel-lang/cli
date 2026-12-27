@@ -401,7 +401,7 @@ fn clashes(a: Slot, b: Slot) -> bool {
     }
     match (a.short, b.short) {
         (Some(x), Some(y)) => x == y,
-        _ => false,
+        (None | Some(..), None | Some(..)) => false,
     }
 }
 

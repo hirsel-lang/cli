@@ -33,7 +33,7 @@ fn unset_reads(n: u64) -> List[EnvRead] {
 fn report_of(s: Spec, words: List[String], max_errors: u64) -> String {
     match scan(s, words, unset_reads(list.len(s.slots)), max_errors) {
         Failed(f) => report(s, f),
-        _ => string.from("(not refused)"),
+        cli.Run(..) | cli.Help(..) | cli.Version => string.from("(not refused)"),
     }
 }
 
@@ -256,7 +256,7 @@ fn completion_refuses_expansion() -> Result[(), ()] {
         },
     ) {
         Ok(Ok(_)) => fail("a choice with $( was written into a completion script"),
-        _ => {}
+        Ok(Ok(..) | Error(..)) | Error(..) => {}
     }
     let script = bash_completion(tidy())
     if !has(string.find(
