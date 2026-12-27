@@ -1,5 +1,5 @@
 pkg_v1.Workspace(
-    members: ["app_launcher", "progress"],
+    members: ["app_launcher", "progress", "prompt"],
     root_package: Some(Package(
         name: "hirsel.ai/cli",
         version: "2.0.0",
