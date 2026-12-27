@@ -31,6 +31,13 @@ pkg_v1.Lock(
             ),
             edges: ["std@1"],
         )),
+        ("hirsel.ai/progress@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: "progress",
+            ),
+            edges: ["hirsel.ai/term@1", "std@1"],
+        )),
         ("hirsel.ai/strsim@1", LockRow(
             kind: Published(
                 version: "1.0.0",
