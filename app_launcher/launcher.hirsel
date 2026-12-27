@@ -385,7 +385,7 @@ fn supervise(
         receive_request(rt, site, origin, dir, mut s)
         let watching = match pending {
             Settled => false,
-            _ => true
+            launcher.Watch(..) | launcher.Confirm(..) => true
         }
         if watching && s.greeted {
             if let Error(reason) = settle(site, replace(mut pending, Settled), true) {
@@ -407,7 +407,7 @@ fn supervise(
         let until = std.clock.deadline_after_ms(host.mono_ns(rt.clock), 50)
         match std.process.wait(mut child, At(rt.clock, until)) {
             Error(TimedOut) => {},
-            Error(_) => return 127,
+            Error(Denied | Aborted | Other(..)) => return 127,
             Ok(status) => {
                 receive_request(rt, site, origin, dir, mut s)
                 return exit_code(status)
@@ -447,7 +447,7 @@ fn handoff(
         let until = std.clock.deadline_after_ms(now, 50)
         match std.process.wait(mut child, At(clk, until)) {
             Error(TimedOut) => {},
-            Error(_) => {
+            Error(Denied | Aborted | Other(..)) => {
                 let _ = std.process.kill(mut child)
                 exited = Some(wait_child(mut child))
                 break
@@ -539,7 +539,7 @@ fn run_site(
 fn variable(vars: Env, key: String) -> String {
     match env.get(vars, key) {
         Ok(Some(value)) => string.from(value),
-        _ => "",
+        Ok(None | Some(..)) | Error(..) => "",
     }
 }
 
