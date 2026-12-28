@@ -10,11 +10,10 @@ pub fn table_cell(text: String) -> TableCell {
     TableCell(text: string.from(text), fixed: false, style: None)
 }
 
+// A field as a terminal shows it. `escaped` replaces a text with anything but printable ASCII.
 type DisplayCell {
-    text: String,
-    columns: u64,
-    fixed: bool,
-    style: Option[term.Style]
+    escaped: Option[String],
+    columns: u64
 }
 
 type Column {
@@ -22,7 +21,48 @@ type Column {
     assigned: u64
 }
 
+const ONES: u64 = 0x0101010101010101
+
+const HIGH_BITS: u64 = 0x8080808080808080
+
+fn equal_bytes(word: u64, c: u64) -> u64 noalloc {
+    let x = word ^ c * ONES
+    int.wrapping_sub(x, ONES) & ~x
+}
+
+// Whether every byte is printable ASCII, and on a pipe no backslash: such a field is written
+// as it is, one column for each byte.
+fn plain_field(raw: Bytes, pipe: bool) -> bool noalloc {
+    let n = list.len(raw)
+    if n < 8 {
+        for c in raw {
+            if c < 32 || c >= 127 || pipe && c == b'\\' {
+                return false
+            }
+        }
+        return true
+    }
+    let mut at = 0u64
+    while at < n {
+        // The last word overlaps the one before it.
+        let word: u64 = list.word_le(raw, order.min(at, n - 8))
+        let mut odd = word | int.wrapping_sub(word, 32 * ONES) | equal_bytes(word, 127)
+        if pipe {
+            odd |= equal_bytes(word, int.widen(b'\\'))
+        }
+        if odd & HIGH_BITS != 0 {
+            return false
+        }
+        at += 8
+    }
+    true
+}
+
 fn append_field(mut dest: String, text: String, pipe: bool) {
+    if plain_field(string.as_bytes(text), pipe) {
+        string.push(mut dest, text)
+        return
+    }
     for c in string.as_bytes(text) {
         if c >= 127 || (c < 32 && c != b'\t' && c != b'\n') {
             append_safe_field(mut dest, term.sanitize(text), pipe)
@@ -67,28 +107,26 @@ fn tsv_row(mut dest: String, fields: List[TableCell]) {
     string.push(mut dest, "\n")
 }
 
-fn prepare_row(mut layout: List[Column], fields: List[TableCell]) -> List[DisplayCell] {
-    let mut cells: List[DisplayCell] = list.with_capacity(list.len(fields))
+fn measure_row(mut layout: List[Column], mut cells: List[DisplayCell], fields: List[TableCell]) {
     for i in 0 .. list.len(fields) {
         let field = fields[i]
-        let mut text = string.with_capacity(string.byte_len(field.text))
-        append_field(mut text, field.text, false)
-        let columns = term.width(text)
+        let mut cell = DisplayCell(escaped: None, columns: string.byte_len(field.text))
+        if !plain_field(string.as_bytes(field.text), false) {
+            let mut text = string.with_capacity(string.byte_len(field.text))
+            append_field(mut text, field.text, false)
+            cell = DisplayCell(columns: term.width(text), escaped: Some(take text))
+        }
         if i == list.len(layout) {
             list.push(mut layout, Column(natural: 0, assigned: 0))
         }
-        if columns > layout[i].natural {
-            layout[i].natural = columns
+        if cell.columns > layout[i].natural {
+            layout[i].natural = cell.columns
         }
-        if field.fixed && columns > layout[i].assigned {
-            layout[i].assigned = columns
+        if field.fixed && cell.columns > layout[i].assigned {
+            layout[i].assigned = cell.columns
         }
-        list.push(
-            mut cells,
-            DisplayCell(text: take text, columns, fixed: field.fixed, style: field.style),
-        )
+        list.push(mut cells, take cell)
     }
-    cells
 }
 
 fn space_left(layout: List[Column], terminal_width: u64) -> (u64, u64) {
@@ -148,42 +186,86 @@ fn assign_columns(mut layout: List[Column], terminal_width: u64) {
     }
 }
 
-fn fit_cell(cell: DisplayCell, columns: u64, padded: bool) -> String {
-    let mut used = cell.columns
-    let mut end = string.byte_len(cell.text)
-    let mut dots = false
-    if !cell.fixed && used > columns {
-        dots = columns >= 5
-        let budget = if dots {
-            columns - 3
-        } else {
-            columns
-        }
-        end = 0
-        used = 0
-        while let Some((c, next)) = string.next_scalar(cell.text, end) {
-            let advance = term.char_width(c)
-            if advance > budget - used {
-                break
-            }
-            used += advance
-            end = next
-        }
+const SPACES: String = "                                "
+
+fn append_spaces(mut dest: String, count: u64) {
+    let mut left = count
+    while left > 0 {
+        let n = order.min(left, string.byte_len(SPACES))
+        string.push(mut dest, string.slice(SPACES, 0, n))
+        left -= n
     }
-    let mut val = string.from(string.slice(cell.text, 0, end))
+}
+
+fn append_fitted(
+    mut dest: String,
+    field: TableCell,
+    cell: DisplayCell,
+    columns: u64,
+    padded: bool,
+) {
+    let text = match cell.escaped {
+        Some(escaped) => string.slice(escaped, 0, string.byte_len(escaped)),
+        None => string.slice(field.text, 0, string.byte_len(field.text)),
+    }
+    if field.fixed || cell.columns <= columns {
+        string.push(mut dest, text)
+        if padded {
+            append_spaces(mut dest, int.saturating_sub(columns, cell.columns))
+        }
+        return
+    }
+    let dots = columns >= 5
+    let budget = if dots {
+        columns - 3
+    } else {
+        columns
+    }
+    let mut end = 0u64
+    let mut used = 0u64
+    if cell.escaped == None {
+        end = budget
+        used = budget
+    }
+    while let Some((c, next)) = string.next_scalar(text, end) {
+        let advance = term.char_width(c)
+        if advance > budget - used {
+            break
+        }
+        used += advance
+        end = next
+    }
+    string.push(mut dest, string.slice(text, 0, end))
     if dots {
-        string.push(mut val, "...")
+        string.push(mut dest, "...")
         used += 3
     }
-    if padded {
-        for _ in used .. columns {
-            string.push(mut val, " ")
+    // A double-width scalar can leave one unused column at the truncation boundary.
+    append_spaces(mut dest, columns - used)
+}
+
+fn append_row(
+    mut dest: String,
+    layout: List[Column],
+    cells: List[DisplayCell],
+    fields: List[TableCell],
+    color_on: bool,
+) {
+    for i in 0 .. list.len(fields) {
+        if i > 0 {
+            string.push(mut dest, "  ")
         }
-    } else if !cell.fixed && cell.columns > columns && used < columns {
-        // A double-width scalar can leave one unused column at the truncation boundary.
-        string.push(mut val, " ")
+        let padded = i + 1 < list.len(fields)
+        match fields[i].style {
+            Some(st) => {
+                let mut val = string.new()
+                append_fitted(mut val, fields[i], cells[i], layout[i].assigned, padded)
+                string.push(mut dest, term.paint(val, st, color_on))
+            },
+            None => append_fitted(mut dest, fields[i], cells[i], layout[i].assigned, padded),
+        }
     }
-    val
+    string.push(mut dest, "\n")
 }
 
 fn tty_table_text(
@@ -193,28 +275,21 @@ fn tty_table_text(
     color_on: bool,
 ) -> String {
     let mut layout: List[Column] = list.new()
-    let mut display: List[List[DisplayCell]] = list.new()
-    if list.len(head) > 0 {
-        list.push(mut display, prepare_row(mut layout, head))
-    }
+    let mut cells: List[DisplayCell] = list.new()
+    measure_row(mut layout, mut cells, head)
     for fields in rows {
-        list.push(mut display, prepare_row(mut layout, fields))
+        measure_row(mut layout, mut cells, fields)
     }
     assign_columns(mut layout, terminal_width)
     let mut dest = string.new()
-    for fields in display {
-        for i in 0 .. list.len(fields) {
-            if i > 0 {
-                string.push(mut dest, "  ")
-            }
-            let cell = fields[i]
-            let val = fit_cell(cell, layout[i].assigned, i + 1 < list.len(fields))
-            match cell.style {
-                Some(st) => string.push(mut dest, term.paint(val, st, color_on)),
-                None => string.push(mut dest, val),
-            }
-        }
-        string.push(mut dest, "\n")
+    let mut at = list.len(head)
+    if at > 0 {
+        append_row(mut dest, layout, cells, head, color_on)
+    }
+    for fields in rows {
+        let end = at + list.len(fields)
+        append_row(mut dest, layout, list.slice(cells, at, end), fields, color_on)
+        at = end
     }
     dest
 }
