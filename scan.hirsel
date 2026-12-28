@@ -628,11 +628,9 @@ fn listed_command(path: List[u64], cmd: u64) -> bool {
 fn boolish(v: String) -> Option[bool] {
     let mut t = string.new()
     string.push_lower(mut t, v)
-    if t == "y" || t == "yes" || t == "t" || t == "true" || t == "on" || t == "1" {
-        Some(true)
-    } else if t == "n" || t == "no" || t == "f" || t == "false" || t == "off" || t == "0" {
-        Some(false)
-    } else {
-        None
+    match t {
+        "y" | "yes" | "t" | "true" | "on" | "1" => Some(true),
+        "n" | "no" | "f" | "false" | "off" | "0" => Some(false),
+        _ => None,
     }
 }

@@ -455,16 +455,12 @@ fn push_port(mut text: String, n: u16) {
 }
 
 fn parse_level(s: String) -> Result[telemetry.Level, ConfigProblem] noalloc {
-    if s == "debug" {
-        Ok(Debug)
-    } else if s == "info" {
-        Ok(Info)
-    } else if s == "warn" {
-        Ok(Warn)
-    } else if s == "error" {
-        Ok(Error)
-    } else {
-        Error(Invalid("expected debug, info, warn or error"))
+    match s {
+        "debug" => Ok(Debug),
+        "info" => Ok(Info),
+        "warn" => Ok(Warn),
+        "error" => Ok(Error),
+        _ => Error(Invalid("expected debug, info, warn or error")),
     }
 }
 
