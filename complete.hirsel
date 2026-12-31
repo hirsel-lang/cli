@@ -55,7 +55,7 @@ fn append_flags(mut out: String, s: Spec, cmd: u64) {
     string.join_with(
         mut out,
         " ",
-        scoped fn(accept_item: scoped fn(String)) {
+        scoped fn(accept_item: scoped fn(String) nowait) {
             for j in 0 .. list.len(s.slots) {
                 if active(s, cmd, j) {
                     if let Some(c) = s.slots[j].short {
@@ -158,7 +158,7 @@ pub fn bash_completion(s: Spec) -> String {
             string.join_with(
                 mut out,
                 " ",
-                scoped fn(accept_item: scoped fn(String)) {
+                scoped fn(accept_item: scoped fn(String) nowait) {
                     for k in 1 .. list.len(s.commands) {
                         if s.commands[k].parent == c {
                             accept_item(s.commands[k].name)

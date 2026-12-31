@@ -253,7 +253,7 @@ pub fn parse_status(line: String) -> Option[Status] {
     ))
 }
 
-fn publish(channel_dir: Dir, status: Status) waits {
+fn publish(channel_dir: Dir, status: Status) {
     let _ = std.file.replace(channel_dir, "status", string.as_bytes(status_line(status)))
 }
 

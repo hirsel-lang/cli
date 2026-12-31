@@ -1,5 +1,5 @@
 /// Write to stdout, preserving the byte count and error, including Closed.
-pub fn write_out(out: Stdout, text: String) -> Result[(), WriteError] waits {
+pub fn write_out(out: Stdout, text: String) -> Result[(), WriteError] {
     stdout.write(out, text)
 }
 
@@ -9,7 +9,7 @@ fn diagnostic(
     message: String,
     ink: term.Color,
     color_on: bool,
-) -> Result[(), WriteError] waits {
+) -> Result[(), WriteError] {
     let st = term.Style(fg: Some(ink), bold: true, dim: false, underline: false)
     let mut line = term.paint(prefix, st, color_on)
     string.push(mut line, " ")
@@ -19,18 +19,18 @@ fn diagnostic(
 }
 
 /// Report an error and return the selected exit status, even if stderr has closed.
-pub fn error(err: Stderr, message: String, status: u8, color_on: bool) -> Result[(), Exit] waits {
+pub fn error(err: Stderr, message: String, status: u8, color_on: bool) -> Result[(), Exit] {
     let _ = diagnostic(err, "error:", message, Red, color_on)
     Error(Exit(status))
 }
 
 /// Write a sanitized warning to stderr.
-pub fn warning(err: Stderr, message: String, color_on: bool) -> Result[(), WriteError] waits {
+pub fn warning(err: Stderr, message: String, color_on: bool) -> Result[(), WriteError] {
     diagnostic(err, "warning:", message, Yellow, color_on)
 }
 
 /// Write a sanitized hint to stderr.
-pub fn hint(err: Stderr, message: String, color_on: bool) -> Result[(), WriteError] waits {
+pub fn hint(err: Stderr, message: String, color_on: bool) -> Result[(), WriteError] {
     diagnostic(err, "hint:", message, Cyan, color_on)
 }
 

@@ -88,7 +88,7 @@ fn latest(
     client: std.http_client.Client,
     clock: Clock,
     base: String,
-) -> Result[String, String] waits {
+) -> Result[String, String] {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 30000)
     let response = std.http_client.fetch_guarded(
         client,
@@ -171,7 +171,7 @@ fn body(
     url: String,
     limit: u64,
     asset: bool,
-) -> Result[(Bytes, String), String] waits {
+) -> Result[(Bytes, String), String] {
     let secure = match job.origin {
         Production => true,
         Loopback(_) => false
@@ -235,7 +235,7 @@ fn body(
     Ok((take out, std.sha256.hex_of(std.sha256.finish(hash))))
 }
 
-fn release(job: Job, mut s: Status) -> Result[(), String] waits {
+fn release(job: Job, mut s: Status) -> Result[(), String] {
     let c = view job.config
     let base = release_base(c, job.origin)?
     let mut limits = std.http_client.limits(order.max(c.max_archive, 1048576))
@@ -287,7 +287,7 @@ fn release(job: Job, mut s: Status) -> Result[(), String] waits {
     Ok(())
 }
 
-fn execute(take job: Job) -> Status waits {
+fn execute(take job: Job) -> Status {
     let mut status = clone(job.status)
     if let Error(reason) = release(job, mut status) {
         transition(mut status, "failed", reason)

@@ -2,7 +2,7 @@ fn unsigned(path: String) -> bool {
     false
 }
 
-fn compressed(c: AppConfig, tag: String, unsafe_name: bool) -> Bytes waits {
+fn compressed(c: AppConfig, tag: String, unsafe_name: bool) -> Bytes {
     let mut files = fixture_files(tag)
     let _ = list.pop(mut files)
     let mac = c.layout.app != ""
@@ -155,7 +155,7 @@ fn serve_one(
     body_data: Bytes,
     progress_dir: Option[Dir],
     advertised: Option[u64],
-) waits {
+) {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clk), 15000)
     let until = At(clk, deadline)
     let (take socket, _) = result.unwrap(host.accept(mut listener, until))
@@ -216,7 +216,7 @@ type Fixture: send {
     fault: String,
 }
 
-fn serve_release(take fixture: Fixture) waits {
+fn serve_release(take fixture: Fixture) {
     let Fixture(listener: mut listener, clk, dir, port, asset, payload, fault) = take fixture
     let redirect = "302 Found\r\nLocation: http://127.0.0.1:\(port)/releases/tag/v0.7.0"
     serve_one(mut listener, clk, "/releases/latest", redirect, b"", None, None)
@@ -256,12 +256,12 @@ fn serve_release(take fixture: Fixture) waits {
     )
 }
 
-fn command(rt: Runtime, site: Site, dir: Dir, mut s: Session, port: u16, line: String) waits {
+fn command(rt: Runtime, site: Site, dir: Dir, mut s: Session, port: u16, line: String) {
     result.unwrap(std.file.replace(dir, "request", string.as_bytes(line)))
     receive_request(rt, site, Loopback(port), dir, mut s)
 }
 
-fn await_job(rt: Runtime, site: Site, dir: Dir, mut s: Session) waits {
+fn await_job(rt: Runtime, site: Site, dir: Dir, mut s: Session) {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(rt.clock), 20000)
     while option.is_some(s.job) {
         poll(unsigned, site, dir, mut s)
@@ -278,7 +278,7 @@ fn release_case(
     n: Net,
     format: String,
     fault: String,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let (parent, server) = disk(tasks, clk)
     let mut site = fixture_site(parent)
     site.config.asset = "demo-linux\(format)"
@@ -374,7 +374,7 @@ fn release_case(
 }
 
 @test
-fn loopback_archive_formats(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] waits {
+fn loopback_archive_formats(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] {
     for format in [".tar.gz", ".tar.zst", ".zip"] {
         release_case(tasks, clk, n, format, "-")?
     }
@@ -382,7 +382,7 @@ fn loopback_archive_formats(tasks: Tasks, clk: Clock, n: Net) -> Result[(), Stri
 }
 
 @test
-fn loopback_refusals(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] waits {
+fn loopback_refusals(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] {
     for fault in ["checksum", "layout", "extract"] {
         release_case(tasks, clk, n, ".tar.gz", fault)?
     }
@@ -394,13 +394,13 @@ fn truncated_large_content_length_is_bounded(
     tasks: Tasks,
     clk: Clock,
     n: Net,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     release_case(tasks, clk, n, ".tar.gz", "length")?
     Ok(())
 }
 
 @test
-fn confirmed_live_handoff(root: Dir, tasks: Tasks, clk: Clock) -> Result[(), String] waits {
+fn confirmed_live_handoff(root: Dir, tasks: Tasks, clk: Clock) -> Result[(), String] {
     let (parent, tmp) = scratch(root)
     let site = fixture_site(parent)
     let swap = live_pair(site)
@@ -425,7 +425,7 @@ fn confirmed_live_handoff(root: Dir, tasks: Tasks, clk: Clock) -> Result[(), Str
         site,
         clk,
         take pending,
-        scoped fn() -> Result[Proc, ExecError] waits {
+        scoped fn() -> Result[Proc, ExecError] {
             let launch = Launch(
                 program: "demo-client",
                 args: [b"two words"],
@@ -446,7 +446,7 @@ fn confirmed_live_handoff(root: Dir, tasks: Tasks, clk: Clock) -> Result[(), Str
     Ok(())
 }
 
-fn capture_line(take port: Served[StreamOp]) -> Bytes waits {
+fn capture_line(take port: Served[StreamOp]) -> Bytes {
     let mut served = take port
     let Some(take call) = provide.next(mut served) else {
         fail("missing terminal result")
@@ -459,7 +459,7 @@ fn capture_line(take port: Served[StreamOp]) -> Bytes waits {
 }
 
 @test
-fn terminal_exchange_and_no_launch(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] waits {
+fn terminal_exchange_and_no_launch(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] {
     let (parent, disk_server) = disk(tasks, clk)
     let mut site = fixture_site(parent)
     site.config.bundle = "examplex-linux-x86_64"
@@ -490,10 +490,10 @@ fn terminal_exchange_and_no_launch(tasks: Tasks, clk: Clock, n: Net) -> Result[(
         let code = dispatch(
             ["--update"],
             err,
-            scoped fn() -> Result[String, String] waits {
+            scoped fn() -> Result[String, String] {
                 update_site(rt, site, Loopback(addr.port), unsigned)
             },
-            scoped fn() -> u8 waits {
+            scoped fn() -> u8 {
                 fail("update launched the application")
             },
         )
@@ -520,7 +520,7 @@ fn terminal_exchange_and_no_launch(tasks: Tasks, clk: Clock, n: Net) -> Result[(
 }
 
 @test
-fn platform_release_layouts(tasks: Tasks, clk: Clock) -> Result[(), String] waits {
+fn platform_release_layouts(tasks: Tasks, clk: Clock) -> Result[(), String] {
     for mac in [false, true] {
         let (parent, disk_server) = disk(tasks, clk)
         let mut c = fixture_config()

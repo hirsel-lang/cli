@@ -20,7 +20,7 @@ installation, renaming its outer directory or adding a symlink on PATH.
 pub fn main(
     h: HostExec, c: Clock, tasks: Tasks, random: Random,
     parent: Dir, tmp: Dir, vars: Env, a: Args, n: Net, err: Stderr,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let rt = up.launcher.Runtime(temporary: tmp, clock: c, random, net: n, tasks)
     let releases = "https://github.com/example/demo/releases"
     let cfg = if target.os == target.Macos {

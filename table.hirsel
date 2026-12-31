@@ -303,7 +303,7 @@ pub fn table(
     rows: List[List[TableCell]],
     pipe_header: bool,
     color_on: bool,
-) -> Result[(), WriteError] waits {
+) -> Result[(), WriteError] {
     if stdout.is_terminal(out) {
         let columns: u64 = match stdout.size(out) {
             Some(size) => int.widen(size.cols),

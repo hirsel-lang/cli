@@ -12,7 +12,7 @@ fn token(random: Random) -> String {
     std.hex.encode_slice(raw, 0, 16)
 }
 
-fn create_private(parent: Dir, name: String) -> Result[Dir, String] waits {
+fn create_private(parent: Dir, name: String) -> Result[Dir, String] {
     if !absent(parent, name) {
         return Error("disk")
     }
@@ -31,7 +31,7 @@ fn start(
     program: String,
     cwd: String,
     take argv: List[Bytes],
-) -> Result[Proc, ExecError] waits {
+) -> Result[Proc, ExecError] {
     let command = HostCommand(
         args: take argv,
         inherit_env: true,
@@ -54,21 +54,21 @@ fn exit_code(status: Termination) -> u8 {
     }
 }
 
-fn wait_child(mut child: Proc) -> u8 waits {
+fn wait_child(mut child: Proc) -> u8 {
     match std.process.wait(mut child, Never) {
         Ok(status) => exit_code(status),
         Error(_) => 127,
     }
 }
 
-fn passthrough(launch: scoped[view] fn(String) -> Result[Proc, ExecError] waits) -> u8 waits {
+fn passthrough(launch: scoped[view] fn(String) -> Result[Proc, ExecError]) -> u8 {
     let Ok(mut child) = launch("") else {
         return 127
     }
     wait_child(mut child)
 }
 
-fn unchanged(site: Site, signed: scoped[view] fn(String) -> bool waits) -> bool waits {
+fn unchanged(site: Site, signed: scoped[view] fn(String) -> bool) -> bool {
     if site.config.layout.app != "" {
         return signed(site.absolute)
     }
@@ -83,9 +83,9 @@ fn unchanged(site: Site, signed: scoped[view] fn(String) -> bool waits) -> bool 
 
 fn check_install(
     site: Site,
-    signed: scoped[view] fn(String) -> bool waits,
+    signed: scoped[view] fn(String) -> bool,
     install: Install,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     if !same(site.parent, site.name, site.config.layout, install) {
         return Error("changed")
     }
@@ -132,7 +132,7 @@ fn session(install: Install) -> Session {
     )
 }
 
-fn discard(site: Site, mut s: Session) waits {
+fn discard(site: Site, mut s: Session) {
     if let Some(take job) = replace(mut s.job, None) {
         let _ = std.task.cancel_join(take job)
     }
@@ -156,7 +156,7 @@ fn schedule(
     channel_dir: Dir,
     mut s: Session,
     check_only: bool,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let c = view site.config
     let mut staging = channel_dir
     if !check_only {
@@ -192,7 +192,7 @@ fn schedule(
     Ok(())
 }
 
-fn poll(signed: scoped[view] fn(String) -> bool waits, site: Site, dir: Dir, mut s: Session) waits {
+fn poll(signed: scoped[view] fn(String) -> bool, site: Site, dir: Dir, mut s: Session) {
     let Some(take handle) = replace(mut s.job, None) else {
         return
     }
@@ -237,7 +237,7 @@ fn poll(signed: scoped[view] fn(String) -> bool waits, site: Site, dir: Dir, mut
     }
 }
 
-fn handle(rt: Runtime, site: Site, origin: Origin, dir: Dir, mut s: Session, r: Request) waits {
+fn handle(rt: Runtime, site: Site, origin: Origin, dir: Dir, mut s: Session, r: Request) {
     s.status.seq = r.seq
     s.armed = false
     let ready = s.status.state == "ready"
@@ -279,7 +279,7 @@ fn handle(rt: Runtime, site: Site, origin: Origin, dir: Dir, mut s: Session, r: 
     publish(dir, s.status)
 }
 
-fn receive_request(rt: Runtime, site: Site, origin: Origin, dir: Dir, mut s: Session) waits {
+fn receive_request(rt: Runtime, site: Site, origin: Origin, dir: Dir, mut s: Session) {
     let Some(text) = small(dir, "request", 127) else {
         return
     }
@@ -293,7 +293,7 @@ fn receive_request(rt: Runtime, site: Site, origin: Origin, dir: Dir, mut s: Ses
 
 type Pending = Settled | Watch(Swap, std.file.Lock) | Confirm(Swap)
 
-fn startup(site: Site) -> Pending waits {
+fn startup(site: Site) -> Pending {
     if !site.expected {
         return Settled
     }
@@ -316,7 +316,7 @@ fn startup(site: Site) -> Pending waits {
     Settled
 }
 
-fn settle(site: Site, take pending: Pending, greeted: bool) -> Result[bool, String] waits {
+fn settle(site: Site, take pending: Pending, greeted: bool) -> Result[bool, String] {
     match take pending {
         Settled => Ok(false),
         Confirm(swap) => {
@@ -339,10 +339,10 @@ fn settle(site: Site, take pending: Pending, greeted: bool) -> Result[bool, Stri
 }
 
 fn restart(
-    signed: scoped[view] fn(String) -> bool waits,
+    signed: scoped[view] fn(String) -> bool,
     site: Site,
     mut s: Session,
-) -> Result[Pending, String] waits {
+) -> Result[Pending, String] {
     let held = lock_install(site)?
     let target = clone(s.status.available)
     let result = match check_install(site, signed, s.install) {
@@ -370,7 +370,7 @@ fn restart(
 }
 
 fn supervise(
-    signed: scoped[view] fn(String) -> bool waits,
+    signed: scoped[view] fn(String) -> bool,
     rt: Runtime,
     site: Site,
     origin: Origin,
@@ -378,7 +378,7 @@ fn supervise(
     mut s: Session,
     mut pending: Pending,
     mut child: Proc,
-) -> u8 waits {
+) -> u8 {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(rt.clock), site.config.hello_ms)
     loop {
         poll(signed, site, dir, mut s)
@@ -420,8 +420,8 @@ fn handoff(
     site: Site,
     clk: Clock,
     take pending: Pending,
-    replacement: scoped[view] fn() -> Result[Proc, ExecError] waits,
-) -> Result[Option[u8], String] waits {
+    replacement: scoped[view] fn() -> Result[Proc, ExecError],
+) -> Result[Option[u8], String] {
     let Watch(take swap, take held) = take pending else {
         return Ok(None)
     }
@@ -472,10 +472,10 @@ fn run_site(
     site: Site,
     argv: List[String],
     origin: Origin,
-    replacement: scoped[view] fn() -> Result[Proc, ExecError] waits,
-    launch: scoped[view] fn(String) -> Result[Proc, ExecError] waits,
-    signed: scoped[view] fn(String) -> bool waits,
-) -> u8 waits {
+    replacement: scoped[view] fn() -> Result[Proc, ExecError],
+    launch: scoped[view] fn(String) -> Result[Proc, ExecError],
+    signed: scoped[view] fn(String) -> bool,
+) -> u8 {
     if !interactive(argv) {
         return passthrough(launch)
     }
@@ -543,7 +543,7 @@ fn variable(vars: Env, key: String) -> String {
     }
 }
 
-fn install_name(parent: Dir, layout: BundleLayout) -> Option[String] waits {
+fn install_name(parent: Dir, layout: BundleLayout) -> Option[String] {
     let mut raw: Bytes = list.with_capacity(4096)
     let n = result.ok(host.executable_relative(parent, mut raw))?
     if n != list.len(raw) {
@@ -562,7 +562,7 @@ fn install_name(parent: Dir, layout: BundleLayout) -> Option[String] waits {
     Some(clone(name))
 }
 
-fn locate(c: AppConfig, parent: Dir, vars: Env) -> Result[Site, String] waits {
+fn locate(c: AppConfig, parent: Dir, vars: Env) -> Result[Site, String] {
     let Some(name) = install_name(parent, c.layout) else {
         return Error("layout")
     }
@@ -581,7 +581,7 @@ fn locate(c: AppConfig, parent: Dir, vars: Env) -> Result[Site, String] waits {
     Ok(Site(parent, name: clone(name), absolute: take root, config: clone(c), expected))
 }
 
-fn verify_signature(host_exec: HostExec, path: String) -> bool waits {
+fn verify_signature(host_exec: HostExec, path: String) -> bool {
     let Ok(
         mut child,
     ) = start(
@@ -599,9 +599,9 @@ fn update_session(
     rt: Runtime,
     site: Site,
     origin: Origin,
-    signed: scoped[view] fn(String) -> bool waits,
+    signed: scoped[view] fn(String) -> bool,
     mut s: Session,
-) -> Result[String, String] waits {
+) -> Result[String, String] {
     if s.install.kind != "managed" {
         return Error(clone(s.install.kind))
     }
@@ -634,8 +634,8 @@ fn update_site(
     rt: Runtime,
     site: Site,
     origin: Origin,
-    signed: scoped[view] fn(String) -> bool waits,
-) -> Result[String, String] waits {
+    signed: scoped[view] fn(String) -> bool,
+) -> Result[String, String] {
     if site.expected {
         let held = lock_install(site)?
         if let Some(pending) = recover(site)? {
@@ -659,13 +659,13 @@ pub fn update(
     c: AppConfig,
     parent: Dir,
     vars: Env,
-) -> Result[String, String] waits {
+) -> Result[String, String] {
     let site = locate(c, parent, vars)?
     update_site(
         rt,
         site,
         Production,
-        scoped fn(path: String) -> bool waits {
+        scoped fn(path: String) -> bool {
             verify_signature(host_exec, path)
         },
     )
@@ -674,9 +674,9 @@ pub fn update(
 fn dispatch(
     argv: List[String],
     err: Stderr,
-    upgrade: scoped[view] fn() -> Result[String, String] waits,
-    launch: scoped[view] fn() -> u8 waits,
-) -> u8 waits {
+    upgrade: scoped[view] fn() -> Result[String, String],
+    launch: scoped[view] fn() -> u8,
+) -> u8 {
     for arg in argv {
         if arg == "--update" {
             if list.len(argv) != 1 {
@@ -706,14 +706,14 @@ pub fn run(
     vars: Env,
     argv: List[String],
     err: Stderr,
-) -> u8 waits {
+) -> u8 {
     dispatch(
         argv,
         err,
-        scoped fn() -> Result[String, String] waits {
+        scoped fn() -> Result[String, String] {
             update(host_exec, rt, c, parent, vars)
         },
-        scoped fn() -> u8 waits {
+        scoped fn() -> u8 {
             let Ok(site) = locate(c, parent, vars) else {
                 return 127
             }
@@ -723,7 +723,7 @@ pub fn run(
                 site,
                 argv,
                 Production,
-                scoped fn() -> Result[Proc, ExecError] waits {
+                scoped fn() -> Result[Proc, ExecError] {
                     let mut original: List[Bytes] = list.new()
                     for arg in argv {
                         if c.layout.app == "" || !string.starts_with(arg, "-psn_") {
@@ -732,10 +732,10 @@ pub fn run(
                     }
                     start(host_exec, "\(site.absolute)/\(c.layout.launcher)", p.cwd, take original)
                 },
-                scoped fn(id: String) -> Result[Proc, ExecError] waits {
+                scoped fn(id: String) -> Result[Proc, ExecError] {
                     start(host_exec, p.program, p.cwd, arguments(c.layout, p.image, argv, id))
                 },
-                scoped fn(path: String) -> bool waits {
+                scoped fn(path: String) -> bool {
                     verify_signature(host_exec, path)
                 },
             )

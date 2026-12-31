@@ -21,7 +21,7 @@ fn can_prompt(i: Stdin, no_input: bool) -> bool {
     !no_input && stdin.is_terminal(i)
 }
 
-fn prompt_text(err: Stderr, message: String) -> Result[(), PromptError] waits {
+fn prompt_text(err: Stderr, message: String) -> Result[(), PromptError] {
     match stderr.write(err, term.sanitize(message)) {
         Ok(()) => Ok(()),
         Error(e) => Error(PromptWrite(e)),
@@ -35,7 +35,7 @@ pub fn prompt_line(
     err: Stderr,
     message: String,
     no_input: bool,
-) -> Result[Option[String], PromptError] waits {
+) -> Result[Option[String], PromptError] {
     if !can_prompt(reader.input, no_input) {
         return Error(PromptUnavailable)
     }
@@ -57,7 +57,7 @@ pub fn prompt_secret(
     message: String,
     uses: String,
     no_input: bool,
-) -> Result[Option[Secret[Bytes]], PromptError] waits {
+) -> Result[Option[Secret[Bytes]], PromptError] {
     if !can_prompt(i, no_input) {
         return Error(PromptUnavailable)
     }
@@ -84,7 +84,7 @@ pub fn confirm(
     question: String,
     assume_yes: bool,
     no_input: bool,
-) -> Result[bool, PromptError] waits {
+) -> Result[bool, PromptError] {
     if assume_yes {
         return Ok(true)
     }

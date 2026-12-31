@@ -15,7 +15,7 @@ fn fixture_site(d: Dir) -> Site {
     Site(parent: d, name: "demo", absolute: "/opt/demo", config: fixture_config(), expected: true)
 }
 
-fn scratch(root: Dir) -> (Dir, String) waits {
+fn scratch(root: Dir) -> (Dir, String) {
     let mut name = string.with_capacity(128)
     string.push(mut name, ".launcher-test-")
     let d = result.unwrap(std.dir.create_temp(root, mut name))
@@ -23,7 +23,7 @@ fn scratch(root: Dir) -> (Dir, String) waits {
 }
 
 @test
-fn install_kinds_and_lock(root: Dir, random: Random) -> Result[(), String] waits {
+fn install_kinds_and_lock(root: Dir, random: Random) -> Result[(), String] {
     let (parent, name) = scratch(root)
     let site = fixture_site(parent)
     let app = result.unwrap(std.dir.create_dir_all(parent, "demo"))
@@ -85,7 +85,7 @@ fn fixture_files(tag: String) -> List[(String, Bytes)] {
     take files
 }
 
-fn fixture_bundle(d: Dir, path: String, tag: String) -> Dir waits {
+fn fixture_bundle(d: Dir, path: String, tag: String) -> Dir {
     let root = result.unwrap(std.dir.create_dir_all(d, path))
     for (file, data) in fixture_files(tag) {
         let mut f = result.unwrap(create_entry(root, file, Regular, 493, b""))
@@ -98,7 +98,7 @@ fn fixture_bundle(d: Dir, path: String, tag: String) -> Dir waits {
 const WORK: String = ".demo-update.0123456789abcdef0123456789abcdef"
 
 @test
-fn exact_manifest_and_staged_layout(tasks: Tasks, clk: Clock) -> Result[(), String] waits {
+fn exact_manifest_and_staged_layout(tasks: Tasks, clk: Clock) -> Result[(), String] {
     let (parent, server) = disk(tasks, clk)
     let site = fixture_site(parent)
     let app = fixture_bundle(parent, staged_path(site, WORK), "v0.7.0")
@@ -120,7 +120,7 @@ fn exact_manifest_and_staged_layout(tasks: Tasks, clk: Clock) -> Result[(), Stri
 }
 
 @test
-fn recover_each_exchange_boundary(root: Dir) -> Result[(), String] waits {
+fn recover_each_exchange_boundary(root: Dir) -> Result[(), String] {
     for step in 0u64 .. 7 {
         let (d, tmp) = scratch(root)
         let site = fixture_site(d)
@@ -194,7 +194,7 @@ fn recover_each_exchange_boundary(root: Dir) -> Result[(), String] waits {
 }
 
 @test
-fn recovery_never_removes_an_unrelated_tree(root: Dir) -> Result[(), String] waits {
+fn recovery_never_removes_an_unrelated_tree(root: Dir) -> Result[(), String] {
     let (d, tmp) = scratch(root)
     let site = fixture_site(d)
     let _ = result.unwrap(std.dir.create_dir_all(d, "demo"))
@@ -218,11 +218,11 @@ fn recovery_never_removes_an_unrelated_tree(root: Dir) -> Result[(), String] wai
     Ok(())
 }
 
-fn serve_mock(take server: std.sim.exec.Server) -> u64 waits {
+fn serve_mock(take server: std.sim.exec.Server) -> u64 {
     std.sim.exec.serve(take server).kills
 }
 
-fn live_pair(site: Site) -> Swap waits {
+fn live_pair(site: Site) -> Swap {
     let parent = site.parent
     let staged = staged_path(site, WORK)
     let old = result.unwrap(std.dir.create_dir_all(parent, site.name))
@@ -246,7 +246,7 @@ fn handoff_case(
     behavior: std.sim.exec.Behavior,
     greeting: bool,
     want: u8,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let (parent, tmp) = scratch(root)
     let site = fixture_site(parent)
     let swap = live_pair(site)
@@ -313,14 +313,14 @@ fn child_greeting_crash_and_timeout(
     tasks: Tasks,
     clk: Clock,
     n: Net,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     handoff_case(root, tasks, clk, n, Immediate(17), true, 17)?
     handoff_case(root, tasks, clk, n, Immediate(1), false, 1)?
     handoff_case(root, tasks, clk, n, IgnoreTerm, false, 137)
 }
 
 @test
-fn abandoned_and_active_staging(root: Dir) -> Result[(), String] waits {
+fn abandoned_and_active_staging(root: Dir) -> Result[(), String] {
     let (parent, name) = scratch(root)
     let site = fixture_site(parent)
     let dir = create_private(parent, WORK)?
@@ -339,7 +339,7 @@ fn abandoned_and_active_staging(root: Dir) -> Result[(), String] waits {
 }
 
 @test
-fn cancel_and_late_install_edits(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] waits {
+fn cancel_and_late_install_edits(tasks: Tasks, clk: Clock, n: Net) -> Result[(), String] {
     let (parent, server) = disk(tasks, clk)
     let site = fixture_site(parent)
     let app = fixture_bundle(parent, "demo", "v0.6.0")
@@ -380,7 +380,7 @@ fn cancel_and_late_install_edits(tasks: Tasks, clk: Clock, n: Net) -> Result[(),
 }
 
 @test
-fn active_owner_receives_only_a_hello(root: Dir) -> Result[(), String] waits {
+fn active_owner_receives_only_a_hello(root: Dir) -> Result[(), String] {
     let (parent, tmp) = scratch(root)
     let site = fixture_site(parent)
     let swap = live_pair(site)
@@ -400,7 +400,7 @@ fn active_owner_receives_only_a_hello(root: Dir) -> Result[(), String] waits {
 }
 
 @test
-fn path_link_and_expansion_limits(tasks: Tasks, clk: Clock) -> Result[(), String] waits {
+fn path_link_and_expansion_limits(tasks: Tasks, clk: Clock) -> Result[(), String] {
     for name in [
         b"../outside",
         b"/root",

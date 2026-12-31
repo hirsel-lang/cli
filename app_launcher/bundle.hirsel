@@ -149,7 +149,7 @@ pub fn managed_path(c: AppConfig, root: String, home: String, data: String) -> b
     string.starts_with(home, "/") && root == "\(home)/.local/share/\(c.prefix)"
 }
 
-fn small(d: Dir, path: String, cap: u64) -> Option[String] waits {
+fn small(d: Dir, path: String, cap: u64) -> Option[String] {
     let Ok(stat) = std.dir.stat(d, path) else {
         return None
     }
@@ -166,7 +166,7 @@ fn small(d: Dir, path: String, cap: u64) -> Option[String] waits {
     Some(take text)
 }
 
-fn version(d: Dir, path: String) -> String waits {
+fn version(d: Dir, path: String) -> String {
     let Some(text) = small(d, path, 33) else {
         return ""
     }
@@ -183,7 +183,7 @@ pub type Install: send {
     inode: u64,
 }
 
-fn writable(d: Dir) -> bool waits {
+fn writable(d: Dir) -> bool {
     let mut name = string.with_capacity(128)
     string.push(mut name, ".write-")
     let Ok(take file) = std.file.create_temp(d, mut name) else {
@@ -199,7 +199,7 @@ fn writable(d: Dir) -> bool waits {
     true
 }
 
-pub fn classify(parent: Dir, name: String, layout: BundleLayout, expected: bool) -> Install waits {
+pub fn classify(parent: Dir, name: String, layout: BundleLayout, expected: bool) -> Install {
     let mut install = Install(kind: "dev", tag: "", inode: 0)
     if !std.path.is_name(name) {
         return take install
@@ -230,7 +230,7 @@ pub fn classify(parent: Dir, name: String, layout: BundleLayout, expected: bool)
     take install
 }
 
-fn same(parent: Dir, name: String, layout: BundleLayout, install: Install) -> bool waits {
+fn same(parent: Dir, name: String, layout: BundleLayout, install: Install) -> bool {
     let Ok(st) = std.dir.stat(parent, name) else {
         return false
     }
@@ -250,7 +250,7 @@ fn component(name: String) -> std.dir.Component {
     result.unwrap(std.dir.component(clone(string.as_bytes(name))))
 }
 
-fn file_hash(d: Dir, rel: String) -> Option[String] waits {
+fn file_hash(d: Dir, rel: String) -> Option[String] {
     let Ok(mut f) = std.dir.open_regular_at(d, string.as_bytes(rel)) else {
         return None
     }
@@ -284,7 +284,7 @@ fn split_sum(line: String) -> Option[(String, String)] {
     Some((string.from(hex), take name))
 }
 
-fn entry_hash(root: Dir, path: String, kind: Kind) -> Option[String] waits {
+fn entry_hash(root: Dir, path: String, kind: Kind) -> Option[String] {
     if let File = kind {
         return file_hash(root, path)
     }
@@ -315,7 +315,7 @@ fn owned_parent(path: String) -> Option[String] {
     Some(string.from(std.path.parent(path)?))
 }
 
-fn matches_manifest(root: Dir, text: String, prefix: String) -> bool waits {
+fn matches_manifest(root: Dir, text: String, prefix: String) -> bool {
     let mut files: Map[String, String] = map.new()
     let mut dirs: Map[String, bool] = map.new()
     let mut at = 0u64
@@ -371,7 +371,7 @@ fn matches_manifest(root: Dir, text: String, prefix: String) -> bool waits {
     map.len(files) == 0
 }
 
-fn complete(root: Dir, layout: BundleLayout, tag: String) -> bool waits {
+fn complete(root: Dir, layout: BundleLayout, tag: String) -> bool {
     if version(root, layout.version) != tag {
         return false
     }

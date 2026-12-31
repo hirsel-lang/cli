@@ -22,7 +22,7 @@ fn journal(site: Site) -> String {
     "\(work_prefix(site))journal"
 }
 
-fn note(site: Site, reason: String, previous: String, target: String) waits {
+fn note(site: Site, reason: String, previous: String, target: String) {
     let path = "\(work_prefix(site))outcome"
     let _ = std.file.replace(
         site.parent,
@@ -31,7 +31,7 @@ fn note(site: Site, reason: String, previous: String, target: String) waits {
     )
 }
 
-fn take_note(site: Site, mut s: Status) waits {
+fn take_note(site: Site, mut s: Status) {
     let path = "\(work_prefix(site))outcome"
     let Some(text) = small(site.parent, path, 128) else {
         return
@@ -52,7 +52,7 @@ fn take_note(site: Site, mut s: Status) waits {
     }
 }
 
-fn lock_install(site: Site) -> Result[std.file.Lock, String] waits {
+fn lock_install(site: Site) -> Result[std.file.Lock, String] {
     let name = ".\(site.config.prefix)-install.lock"
     if let Ok(stat) = std.dir.stat(site.parent, name) {
         let File = stat.kind else {
@@ -63,18 +63,18 @@ fn lock_install(site: Site) -> Result[std.file.Lock, String] waits {
     Ok(std.file.try_lock(take file) ?=> |_| "changed")
 }
 
-fn release_lock(take held: std.file.Lock) waits {
+fn release_lock(take held: std.file.Lock) {
     let _ = std.file.unlock(take held)
 }
 
-fn absent(d: Dir, path: String) -> bool waits {
+fn absent(d: Dir, path: String) -> bool {
     if let Error(NotFound) = std.dir.stat(d, path) {
         return true
     }
     false
 }
 
-fn dir_id(d: Dir, path: String) -> u64 waits {
+fn dir_id(d: Dir, path: String) -> u64 {
     let Ok(stat) = std.dir.stat(d, path) else {
         return 0
     }
@@ -88,7 +88,7 @@ fn sibling(swap: Swap) -> String {
     "\(swap.work).swap"
 }
 
-fn prepare_exchange(site: Site, swap: Swap) -> Result[(), String] waits {
+fn prepare_exchange(site: Site, swap: Swap) -> Result[(), String] {
     let path = staged_path(site, swap.work)
     let d = site.parent
     host.rename_dir(d, path, sibling(swap)) ?=> |_| "swap"
@@ -99,7 +99,7 @@ fn prepare_exchange(site: Site, swap: Swap) -> Result[(), String] waits {
     Ok(())
 }
 
-fn exchange(site: Site, swap: Swap, live: u64, other: u64) -> Result[(), String] waits {
+fn exchange(site: Site, swap: Swap, live: u64, other: u64) -> Result[(), String] {
     let d = site.parent
     let name = sibling(swap)
     if dir_id(d, site.name) != live || dir_id(d, name) != other {
@@ -110,7 +110,7 @@ fn exchange(site: Site, swap: Swap, live: u64, other: u64) -> Result[(), String]
     Ok(())
 }
 
-fn read_swap(site: Site) -> Option[Swap] waits {
+fn read_swap(site: Site) -> Option[Swap] {
     let Some(text) = small(site.parent, journal(site), 384) else {
         return None
     }
@@ -129,7 +129,7 @@ fn read_swap(site: Site) -> Option[Swap] waits {
     Some(Swap(work: clone(w[0]), previous: clone(w[1]), target: clone(w[2]), old_id, new_id))
 }
 
-fn save_swap(site: Site, swap: Swap) -> Result[(), String] waits {
+fn save_swap(site: Site, swap: Swap) -> Result[(), String] {
     let text = "\(swap.work) \(swap.previous) \(swap.target) \(swap.old_id) \(swap.new_id)\n"
     std.file.replace(site.parent, journal(site), string.as_bytes(text)) ?=> |_| "disk"
     Ok(())
@@ -144,7 +144,7 @@ fn begin_swap(
     install: Install,
     work: String,
     target: String,
-) -> Result[Swap, String] waits {
+) -> Result[Swap, String] {
     let d = site.parent
     if !absent(d, journal(site))
         || !absent(d, "\(work).swap")
@@ -175,13 +175,13 @@ fn begin_swap(
     Ok(take swap)
 }
 
-fn activate(site: Site, swap: Swap) -> Result[(), String] waits {
+fn activate(site: Site, swap: Swap) -> Result[(), String] {
     save_swap(site, swap)?
     prepare_exchange(site, swap)?
     exchange(site, swap, swap.old_id, swap.new_id)
 }
 
-fn clear_swap(site: Site, swap: Swap, discarded: u64) -> Result[(), String] waits {
+fn clear_swap(site: Site, swap: Swap, discarded: u64) -> Result[(), String] {
     let d = site.parent
     let other = sibling(swap)
     if !absent(d, other) {
@@ -199,17 +199,17 @@ fn clear_swap(site: Site, swap: Swap, discarded: u64) -> Result[(), String] wait
     Ok(())
 }
 
-fn confirmed(site: Site, swap: Swap) -> bool waits {
+fn confirmed(site: Site, swap: Swap) -> bool {
     small(site.parent, "\(swap.work)/confirmed", 32) == Some(clone(swap.target))
 }
 
-fn confirm(site: Site, swap: Swap) -> Result[(), String] waits {
+fn confirm(site: Site, swap: Swap) -> Result[(), String] {
     let d = std.dir.narrow(site.parent, swap.work) ?=> |_| "disk"
     std.file.replace(d, "confirmed", string.as_bytes(swap.target)) ?=> |_| "disk"
     Ok(())
 }
 
-fn commit_swap(site: Site, swap: Swap) -> Result[(), String] waits {
+fn commit_swap(site: Site, swap: Swap) -> Result[(), String] {
     if dir_id(site.parent, site.name) != swap.new_id {
         return Error("changed")
     }
@@ -222,7 +222,7 @@ fn commit_swap(site: Site, swap: Swap) -> Result[(), String] waits {
     clear_swap(site, swap, swap.old_id)
 }
 
-fn restore(site: Site, swap: Swap, reason: String) -> Result[(), String] waits {
+fn restore(site: Site, swap: Swap, reason: String) -> Result[(), String] {
     exchange(site, swap, swap.new_id, swap.old_id)?
     note(site, reason, swap.previous, swap.target)
     clear_swap(site, swap, swap.new_id)
@@ -230,7 +230,7 @@ fn restore(site: Site, swap: Swap, reason: String) -> Result[(), String] waits {
 
 // The lock owner alone settles or restores. A second launcher can only
 // record that the app at the pending inode has actually greeted it.
-fn recover(site: Site) -> Result[Option[Swap], String] waits {
+fn recover(site: Site) -> Result[Option[Swap], String] {
     if absent(site.parent, journal(site)) {
         return Ok(None)
     }
@@ -264,7 +264,7 @@ fn recover(site: Site) -> Result[Option[Swap], String] waits {
 
 // The owner marker is published only after the staging lock is held.
 // Leave incomplete swaps and unrecognized siblings for their own owners.
-fn collect_staging(site: Site) waits {
+fn collect_staging(site: Site) {
     let mut entries: List[std.dir.Entry] = list.new()
     if let Error(_) = std.dir.list(site.parent, mut entries, None) {
         return
